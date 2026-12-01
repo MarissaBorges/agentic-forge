@@ -12,6 +12,8 @@ Allowed without confirmation when scoped and recoverable:
 - Make small, reversible edits to Session Manager metadata.
 - Diagnose performance and propose/implement a measured, scoped fix when
   application-code edits are within the user's task request and tests exist.
+- Create scoped local Git commits (using Conventional Commits) for changes
+  already approved by the user, and inform the user of the commit(s) made.
 
 ## Approval required
 
@@ -20,7 +22,7 @@ Ask before:
 - Deleting files, directories, branches, records, or user data.
 - Overwriting existing user-authored content or resolving conflicting facts.
 - Running destructive database migrations or data transformations.
-- Force-pushing, rewriting shared Git history, or changing remote refs.
+- Pushing to remotes, force-pushing, rewriting shared Git history, or changing remote refs.
 - Deploying, publishing, releasing, or changing production systems.
 - Modifying secrets, credentials, access policies, or security controls.
 - Sending messages, making purchases, or creating external records.

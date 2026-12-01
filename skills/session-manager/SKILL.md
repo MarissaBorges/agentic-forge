@@ -196,6 +196,20 @@ Do not commit `index.sqlite` by default. Do not create or modify `.gitignore`
 without checking existing rules. Store no secrets, tokens, credentials, or
 personal data in context files.
 
+## Git and commit practices
+
+- **Conventional Commits:** format commit messages using Conventional Commits
+  (`<type>(<optional scope>): <description>`, e.g., `feat:`, `fix:`, `docs:`,
+  `refactor:`, `test:`, `chore:`) to keep history atomic and readable.
+- **Commit approved changes:** whenever a change is approved by the user,
+  create a scoped local commit (or a logical sequence of commits) staging only
+  the approved files — never include unrelated uncommitted changes or
+  `.session-manager/index.sqlite`.
+- **Inform the user:** always notify the user once commit(s) are created,
+  reporting the commit hash(es) and message(s) in the response.
+- **Remote safety:** do not push to a remote, force-push, or rewrite shared
+  Git history without explicit user approval.
+
 ## Cross-agent behavior
 
 - Antigravity: use workspace file/terminal tools available to the agent.
