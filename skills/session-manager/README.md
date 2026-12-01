@@ -124,4 +124,4 @@ python -B scripts/validate_skill.py
 - **Use `handoff` + new chat on long conversations:** when a chat gets very long, approve the agent's suggestion to run `handoff` and start a fresh chat using the generated `/session-manager recover` prompt — this keeps token usage lean and responses sharp.
 - **Run `audit --fix` periodically:** catches broken links, oversized snapshots, accidental secrets, and SQLite/Markdown drift.
 - **Keep `index.sqlite` out of Git:** it is a local rebuildable cache (`index rebuild`).
-- **Commit approved changes with Conventional Commits:** whenever a change is approved, commit only the scoped files using Conventional Commits (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`) and report the created commit(s) to the user.
+- **Commit and push approved changes with Conventional Commits:** whenever a change is approved, commit only the scoped files using Conventional Commits (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`), run `git push` after the commit or batch of commits, and report the commits and push to the user.

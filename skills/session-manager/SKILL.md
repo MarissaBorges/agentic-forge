@@ -205,10 +205,11 @@ personal data in context files.
   create a scoped local commit (or a logical sequence of commits) staging only
   the approved files — never include unrelated uncommitted changes or
   `.session-manager/index.sqlite`.
-- **Inform the user:** always notify the user once commit(s) are created,
-  reporting the commit hash(es) and message(s) in the response.
-- **Remote safety:** do not push to a remote, force-push, or rewrite shared
-  Git history without explicit user approval.
+- **Push after committing:** always run `git push` after creating a commit
+  or batch of commits for approved changes, and inform the user of the commit
+  hash(es), message(s), and push result.
+- **Remote safety:** never `force-push`, rewrite shared Git history, or
+  delete/alter remote refs without explicit user approval.
 
 ## Cross-agent behavior
 
