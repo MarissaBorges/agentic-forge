@@ -18,6 +18,7 @@
   <a href="#-visão-geral">Visão Geral</a> •
   <a href="#️-catálogo-de-skills">Catálogo de Skills</a> •
   <a href="#-destaque-showcase-engineer">Showcase Engineer</a> •
+  <a href="#-destaque-session-manager">Session Manager</a> •
   <a href="#-estrutura-do-repositório">Estrutura</a> •
   <a href="#-como-instalar-e-usar-no-antigravity">Como Usar</a> •
   <a href="#-testes-e-verificação">Testes</a> •
@@ -44,7 +45,7 @@ Cada habilidade contida neste ecossistema é projetada com quatro pilares inegoc
 | Skill | Versão | Status | Descrição | Diretório |
 |---|---|---|---|---|
 | **[Showcase Engineer](#-destaque-showcase-engineer)** | `v1.0.0` | 🟢 Estável | Audita, prepara, sanitiza e gera showcases públicos de projetos no GitHub com controle rigoroso de propriedade intelectual e segredos. | [`skills/showcase-engineer`](./skills/showcase-engineer) |
-| **Session Manager** | `v1.0.0` | 🟢 Estável | Agente autônomo, adaptativo e multiplataforma para recuperação de contexto, rastreamento de tarefas, handoffs, ADRs, diagnóstico de performance e auditoria de integridade. | [`skills/session-manager`](./skills/session-manager) |
+| **[Session Manager](#-destaque-session-manager)** | `v1.0.0` | 🟢 Estável | Agente autônomo, adaptativo e multiplataforma para recuperação de contexto, rastreamento de tarefas, handoffs, ADRs, diagnóstico de performance e auditoria de integridade. | [`skills/session-manager`](./skills/session-manager) |
 
 ---
 
@@ -95,6 +96,58 @@ A avaliação segue pesos bem calibrados, onde verificações não executadas pe
 
 ---
 
+## 🧠 Destaque: Session Manager
+
+A segunda habilidade integrada à forja é a **Session Manager** (`session-manager`).
+
+Projetada como uma skill multiplataforma (Antigravity, Claude Code, Codex e outros agentes de codificação) para manter a continuidade de contexto em sessões longas sem forçar o carregamento do repositório inteiro, utilizando Markdown como fonte de verdade, índice SQLite reconstruível e histórico Git.
+
+### 🔄 Fluxo Operacional e Módulos
+
+```mermaid
+flowchart LR
+    A["Context Recovery (recover)"] --> B["Task Tracking (task)"]
+    B --> C["Decision Tracking (decision)"]
+    C --> D["Context Optimization (optimize)"]
+    D --> E["Context Integrity (audit)"]
+    E --> F["Session Handoff (handoff)"]
+```
+
+### 📋 Capacidades do CLI Integrado
+
+A skill funciona via comandos slash (`/session-manager ...`) ou linguagem natural (PT-BR/EN) e inclui utilitário nativo em Python 3.10+ (`session_manager.py`) com zero dependências externas:
+
+```bash
+# 1. Inicializar arquivos do Session Manager no workspace
+python -B skills/session-manager/scripts/session_manager.py init
+
+# 2. Recuperar contexto atual (fatos, inferências e pendências)
+python -B skills/session-manager/scripts/session_manager.py recover
+
+# 3. Iniciar e acompanhar uma tarefa
+python -B skills/session-manager/scripts/session_manager.py task start "Investigar correspondência de itens"
+
+# 4. Registrar uma decisão arquitetural (ADR)
+python -B skills/session-manager/scripts/session_manager.py decision record "Usar índice SQLite reconstruível"
+
+# 5. Diagnosticar lentidão/overhead e auditar integridade
+python -B skills/session-manager/scripts/session_manager.py optimize "Slow query" --save-baseline
+python -B skills/session-manager/scripts/session_manager.py audit --fix
+
+# 6. Gerar snapshot verificado de handoff (SESSION.md)
+python -B skills/session-manager/scripts/session_manager.py handoff
+```
+
+### 🛡️ Garantias de Design
+
+- **Markdown como fonte de verdade:** `index.sqlite` é apenas cache local reconstruível (`index rebuild`).
+- **Autonomia com limites de segurança:** operações locais reversíveis são autônomas; ações destrutivas ou externas exigem aprovação explícita.
+- **Preservação do workspace:** respeita instruções existentes (`AGENTS.md`, `CLAUDE.md`, etc.) e alterações não commitadas do usuário.
+- **Execução segura:** scripts não executam comandos arbitrários de shell nem editam código-fonte do projeto.
+- **Evidência sobre suposição:** dados ausentes são reportados explicitamente, nunca fabricados.
+
+---
+
 ## 📁 Estrutura do Repositório
 
 ```text
@@ -103,6 +156,17 @@ agentic-forge/
 ├── LICENSE
 ├── README.md
 └── skills/
+    ├── session-manager/
+    │   ├── SKILL.md             # Contrato de instruções, roteador e módulos
+    │   ├── README.md            # Documentação técnica específica da skill
+    │   ├── CHANGELOG.md         # Histórico de versões
+    │   ├── LICENSE
+    │   ├── pyproject.toml
+    │   ├── adapters/            # Adaptadores finos por plataforma
+    │   ├── docs/                # Arquitetura e limites de segurança
+    │   ├── templates/           # Modelos de SESSION.md, TASKS.md e ADRs
+    │   ├── scripts/             # CLI nativo (session_manager.py, sm_*.py, validate_skill.py)
+    │   └── tests/               # Suíte de testes unitários e de integração
     └── showcase-engineer/
         ├── SKILL.md             # Contrato de instruções e workflow do agente
         ├── README.md            # Documentação técnica específica da skill
@@ -127,26 +191,33 @@ Copie a skill desejada para a pasta `.agents/skills/` do seu projeto:
 ```bash
 mkdir -p .agents/skills
 cp -r skills/showcase-engineer .agents/skills/
+cp -r skills/session-manager .agents/skills/
 ```
 
 ### Opção 2: Globalmente na Máquina
-Para disponibilizar a skill para qualquer projeto em seu ambiente local:
+Para disponibilizar as skills para qualquer projeto em seu ambiente local:
 
 ```bash
 mkdir -p ~/.gemini/skills
 cp -r skills/showcase-engineer ~/.gemini/skills/
+cp -r skills/session-manager ~/.gemini/skills/
 ```
 
-O agente identificará a habilidade automaticamente através do arquivo `SKILL.md` e a ativará sob demanda quando você solicitar a criação ou revisão de showcases.
+O agente identificará as habilidades automaticamente através do arquivo `SKILL.md` e as ativará sob demanda conforme a tarefa solicitada (como criação/revisão de showcases ou gestão de sessão, tarefas, decisões e handoffs).
 
 ---
 
 ## 🧪 Testes e Verificação
 
-Para executar a suíte de testes de qualquer skill:
+Para executar a suíte de testes de cada skill:
 
 ```bash
+# Showcase Engineer
 python -m unittest discover -s skills/showcase-engineer/scripts/tests
+
+# Session Manager
+python -B -m unittest discover -s skills/session-manager/tests -v
+python -B skills/session-manager/scripts/validate_skill.py
 ```
 
 ---
