@@ -40,12 +40,13 @@ targets `<= 4500` estimated tokens (`max_recovery_tokens` in `config.json`).
 
 ## SQLite schema
 
-The helper (`scripts/sm_db.py`) maintains versioned migrations via
-`schema_migrations` across `tasks`, `decisions`, `task_decision_links`, and
-`sessions` tables with source paths, identifiers, status/title, acceptance
-counts, blockers, and timestamps. SQLite is disposable: deleting it must not
-lose project state. The index is rebuilt with `session_manager.py index rebuild`
-and queried with `session_manager.py index query`.
+The helper (`scripts/sm_db.py`) maintains versioned migrations (currently schema
+v3) via `schema_migrations` across `tasks`, `decisions`, `task_decision_links`,
+and `sessions` tables with source paths, identifiers, status/title, acceptance
+counts, blockers, `target_files` (used for file-affinity batching in
+`sm_tasks.plan_task_batches`), and timestamps. SQLite is disposable: deleting it
+must not lose project state. The index is rebuilt with `session_manager.py
+index rebuild` and queried with `session_manager.py index query`.
 
 ## Portability
 

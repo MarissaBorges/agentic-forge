@@ -35,10 +35,11 @@ slash-command registration varies by platform; see `adapters/README.md`.
 | `init` | Inspect workspace and create missing Session Manager files |
 | `recover` | Reconstruct current project/session state (facts, inferences, unknowns) |
 | `status` | Show branch, tasks, and session state |
-| `task start <description>` | Create and begin a task |
+| `task start <description>` | Create and begin a task (supports `--file <path[:lines\|#symbol]>`) |
 | `task list` | List active, blocked, or closed tasks |
 | `task show <id>` | Show full details and acceptance criteria of a task |
-| `task update <id> ...` | Update status, progress, evidence, blockers, or decision links |
+| `task update <id> ...` | Update status, progress, evidence, blockers, target files (`--file`), or decision links |
+| `task batches [--active-only]` | Group open tasks sharing target files into single-pass batches and flag large files (`>300` lines) for surgical reads |
 | `task complete <id>` | Verify acceptance criteria and complete/archive a task |
 | `task cancel <id>` | Cancel a task with reason |
 | `handoff` | Collect Git/task/decision state and write a verified, bounded `SESSION.md` snapshot |
@@ -133,6 +134,7 @@ context window, `config.json` enforces these defaults:
 ## Tips & best practices
 
 - **Start every session with `recover`:** avoid asking the agent to read the whole repository; `recover` loads only `SESSION.md`, `PROJECT_CONTEXT.md`, active tasks, and Git state.
+- **Map target files during planning and run `task batches`:** attach `--file <path[:lines|#symbol]>` when creating tasks from an implementation plan, group overlapping tasks into a single pass via `task batches`, and never read files larger than `max_full_read_lines` (`300`) in full for localized edits.
 - **Keep `SESSION.md` short:** treat it as a baton pass (`<= 100` lines / `<= 6 KB`: current task, changed files, verification results, blockers, next 1–3 actions), not a full project doc.
 - **Keep `PROJECT_CONTEXT.md` factual and distilled:** replace stale bullets in place, update `Last verified` when stack or workflows change, and move deep specs or raw logs to `.session-manager/notes/`.
 - **Run `compact` when warned:** losslessly archives older completed tasks to `.session-manager/archive/`, trims bloated task bullet lists, and highlights oversized files that need distillation.

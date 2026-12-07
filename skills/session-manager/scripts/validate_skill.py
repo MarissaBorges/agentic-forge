@@ -51,6 +51,7 @@ if config_path.is_file():
             "max_completed_tasks",
             "max_task_progress_items",
             "max_task_evidence_items",
+            "max_full_read_lines",
         ]
         for key in required_budget_keys:
             if key not in cfg_data:

@@ -8,7 +8,7 @@ description: >
   preserve decisions, prepare a handoff, or audit project context.
 compatibility: Antigravity, Claude Code, Codex, and other agentic coding environments.
 metadata:
-  version: 1.1.0
+  version: 1.2.0
   persistence: files
   autonomy: autonomous-with-safety-boundaries
 ---
@@ -52,6 +52,7 @@ Recognize both slash commands and natural-language equivalents.
 /session-manager task list
 /session-manager task show <id>
 /session-manager task update <id> <description>
+/session-manager task batches [--active-only]
 /session-manager task complete <id>
 /session-manager task cancel <id>
 /session-manager handoff
@@ -105,8 +106,11 @@ warnings, run `compact` and distill oversized files before continuing.
 ### 2. Task Tracking — `task`
 
 On `task start`, create a task record with a stable ID, title, objective,
-acceptance criteria, status, created/updated timestamps, evidence, and
-next action. Break down only as much as useful. Keep each task concise (rolling
+acceptance criteria, status, target files (`--file <path[:lines|#symbol]>`),
+created/updated timestamps, evidence, and next action. Break down only as much
+as useful. When an implementation plan touches multiple areas, map target files
+during planning and run `task batches` so tasks modifying the same file(s) are
+grouped and resolved together in a single pass. Keep each task concise (rolling
 cap of 5 progress bullets and 5 evidence bullets by default; summarize/replace
 older bullets rather than creating an exhaustive log). Keep active tasks in
 `.session-manager/TASKS.md`; older completed/cancelled tasks beyond
@@ -213,6 +217,29 @@ Anti-bloat rules (mandatory for all writes to context files):
    oversized file or exceeded recovery budget, run `compact` (which losslessly
    archives excess closed tasks and trims old task bullets) and semantically
    distill any remaining oversized Markdown file before finishing.
+
+## Planning-phase file mapping and surgical reads
+
+Do not open massive source files end-to-end during execution just to make a
+small edit. Instead, resolve scope during planning and execute by file affinity:
+
+1. **Scout once during planning:** when you receive an implementation plan or
+   multi-step task, use targeted search (`rg`/`grep`/symbol outline) to locate the
+   exact files and line ranges or symbols involved *before* creating tasks.
+2. **Record target files on tasks:** attach mapped locations using
+   `task start "<title>" --file "path/to/file.py:120-165"` (or
+   `path/to/file.py#symbol`). Prefer grouping changes to the same file into one
+   task, or map each sub-task to its exact target file(s).
+3. **Batch by file affinity (`task batches`):** before writing code, run
+   `task batches`. Tasks that touch the same file(s) are grouped into a single
+   `single_pass_recommended` batch so all edits to that file (and related doc/test
+   updates) are executed together in one pass instead of reopening the file across
+   multiple turns.
+4. **Surgical reads on large files:** any file larger than
+   `max_full_read_lines` (`300` lines by default in `config.json`) is flagged by
+   `task batches` as `surgical_read: true`. Never load such files in full for a
+   localized change — read only the targeted symbol or line-range slice plus
+   minimal surrounding context.
 
 ## Persistence model
 

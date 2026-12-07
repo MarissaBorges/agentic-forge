@@ -87,7 +87,7 @@ def route_request(raw_input: str) -> dict[str, Any]:
         sub_tokens = rest.split()
         sub = sub_tokens[0].lower() if sub_tokens else "list"
         sub_args = " ".join(sub_tokens[1:]).strip() if len(sub_tokens) > 1 else ""
-        if sub not in ("start", "list", "show", "update", "complete", "cancel"):
+        if sub not in ("start", "list", "show", "update", "batches", "complete", "cancel"):
             return {
                 "raw": raw_input,
                 "module": "task",

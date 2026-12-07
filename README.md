@@ -45,7 +45,7 @@ Cada habilidade contida neste ecossistema é projetada com quatro pilares inegoc
 | Skill | Versão | Status | Descrição | Diretório |
 |---|---|---|---|---|
 | **[Showcase Engineer](#-destaque-showcase-engineer)** | `v1.0.0` | 🟢 Estável | Audita, prepara, sanitiza e gera showcases públicos de projetos no GitHub com controle rigoroso de propriedade intelectual e segredos. | [`skills/showcase-engineer`](./skills/showcase-engineer) |
-| **[Session Manager](#-destaque-session-manager)** | `v1.1.0` | 🟢 Estável | Agente autônomo, adaptativo e multiplataforma para recuperação de contexto, rastreamento de tarefas, handoffs, ADRs, compactação com orçamentos de tamanho, diagnóstico de performance e auditoria de integridade. | [`skills/session-manager`](./skills/session-manager) |
+| **[Session Manager](#-destaque-session-manager)** | `v1.2.0` | 🟢 Estável | Agente autônomo, adaptativo e multiplataforma para recuperação de contexto, rastreamento de tarefas com agrupamento por arquivo (`task batches`), handoffs, ADRs, compactação com orçamentos de tamanho, diagnóstico de performance e auditoria de integridade. | [`skills/session-manager`](./skills/session-manager) |
 
 ---
 
@@ -124,8 +124,9 @@ python -B skills/session-manager/scripts/session_manager.py init
 # 2. Recuperar contexto atual (fatos, inferências e pendências)
 python -B skills/session-manager/scripts/session_manager.py recover
 
-# 3. Iniciar e acompanhar uma tarefa
-python -B skills/session-manager/scripts/session_manager.py task start "Investigar correspondência de itens"
+# 3. Iniciar tarefa com arquivos-alvo e agrupar lotes por afinidade de arquivo
+python -B skills/session-manager/scripts/session_manager.py task start "Investigar correspondência de itens" --file "src/llm.py:120-165"
+python -B skills/session-manager/scripts/session_manager.py task batches
 
 # 4. Registrar uma decisão arquitetural (ADR)
 python -B skills/session-manager/scripts/session_manager.py decision record "Usar índice SQLite reconstruível"
@@ -141,7 +142,7 @@ python -B skills/session-manager/scripts/session_manager.py handoff
 
 ### 🛡️ Garantias de Design
 
-- **Markdown como fonte de verdade e orçamentos de contexto:** `index.sqlite` é apenas cache local reconstruível (`index rebuild`), enquanto limites configuráveis de linhas/bytes/tokens e `compact` evitam que arquivos de contexto cresçam demais e consumam a janela do modelo.
+- **Markdown como fonte de verdade, orçamentos de contexto e leitura cirúrgica:** `index.sqlite` é apenas cache local reconstruível (`index rebuild`), enquanto limites configuráveis de linhas/bytes/tokens, `compact` e `task batches` evitam inflar arquivos de contexto ou abrir arquivos gigantes inteiros para edições pontuais.
 - **Autonomia com limites de segurança:** operações locais reversíveis são autônomas; ações destrutivas ou externas exigem aprovação explícita.
 - **Preservação do workspace:** respeita instruções existentes (`AGENTS.md`, `CLAUDE.md`, etc.) e alterações não commitadas do usuário.
 - **Execução segura:** scripts não executam comandos arbitrários de shell nem editam código-fonte do projeto.

@@ -9,7 +9,7 @@ from typing import Any
 
 from sm_core import SkillPaths, now_iso, relpath
 
-LATEST_SCHEMA_VERSION = 2
+LATEST_SCHEMA_VERSION = 3
 
 
 def _table_columns(conn: sqlite3.Connection, table: str) -> set[str]:
@@ -79,9 +79,16 @@ def _apply_v2(conn: sqlite3.Connection) -> None:
     )
 
 
+def _apply_v3(conn: sqlite3.Connection) -> None:
+    task_cols = _table_columns(conn, "tasks")
+    if "target_files" not in task_cols:
+        conn.execute("ALTER TABLE tasks ADD COLUMN target_files TEXT DEFAULT ''")
+
+
 MIGRATIONS: list[tuple[int, str, Any]] = [
     (1, "Initial tasks and decisions tables", _apply_v1),
     (2, "Extended task/decision metadata, links, and sessions log", _apply_v2),
+    (3, "Add target_files column to tasks", _apply_v3),
 ]
 
 
@@ -137,6 +144,7 @@ def sync_index(paths: SkillPaths, tasks: list[dict[str, Any]], decisions: list[d
         for task in tasks:
             related = task.get("decisions", [])
             related_str = ",".join(related)
+            target_files_str = ",".join(task.get("target_files", []))
             blockers_str = "; ".join(task.get("blockers", []))
             criteria = task.get("acceptance_criteria", [])
             done_count = sum(1 for item in criteria if item.get("done"))
@@ -144,8 +152,9 @@ def sync_index(paths: SkillPaths, tasks: list[dict[str, Any]], decisions: list[d
                 """
                 INSERT OR REPLACE INTO tasks (
                   id, title, status, created_at, updated_at, source_path,
-                  objective, next_action, blockers, acceptance_total, acceptance_done, related_decisions
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  objective, next_action, blockers, acceptance_total, acceptance_done, related_decisions,
+                  target_files
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     task["id"],
@@ -160,6 +169,7 @@ def sync_index(paths: SkillPaths, tasks: list[dict[str, Any]], decisions: list[d
                     len(criteria),
                     done_count,
                     related_str,
+                    target_files_str,
                 ),
             )
             for did in related:
@@ -218,16 +228,16 @@ def query_tasks(
     ensure_schema(db_path)
     sql = (
         "SELECT id, title, status, created_at, updated_at, objective, next_action, "
-        "blockers, acceptance_total, acceptance_done, related_decisions FROM tasks WHERE 1=1"
+        "blockers, acceptance_total, acceptance_done, related_decisions, target_files FROM tasks WHERE 1=1"
     )
     params: list[Any] = []
     if status:
         sql += " AND status = ?"
         params.append(status)
     if text:
-        sql += " AND (id LIKE ? OR title LIKE ? OR objective LIKE ? OR next_action LIKE ?)"
+        sql += " AND (id LIKE ? OR title LIKE ? OR objective LIKE ? OR next_action LIKE ? OR target_files LIKE ?)"
         like = f"%{text}%"
-        params.extend([like, like, like, like])
+        params.extend([like, like, like, like, like])
     sql += " ORDER BY updated_at DESC, id DESC"
     with closing(sqlite3.connect(db_path)) as conn:
         conn.row_factory = sqlite3.Row

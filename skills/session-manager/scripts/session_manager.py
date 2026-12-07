@@ -42,6 +42,7 @@ from sm_tasks import (  # noqa: E402
     find_task,
     list_tasks,
     parse_tasks,
+    plan_task_batches,
     start_task,
     update_task,
 )
@@ -140,6 +141,7 @@ def task_start(
     title: str,
     objective: str | None = None,
     criteria: list[str] | None = None,
+    target_files: list[str] | None = None,
     workspace: str | None = None,
     as_json: bool = False,
 ) -> int:
@@ -147,7 +149,7 @@ def task_start(
     if not paths.tasks_file.exists():
         print("Run `init` first.", file=sys.stderr)
         return 2
-    task = start_task(paths, title, objective=objective, criteria=criteria)
+    task = start_task(paths, title, objective=objective, criteria=criteria, target_files=target_files)
     _sync_if_db_exists(paths)
     _emit(task, f"Started {task['id']}: {task['title']}", as_json=as_json)
     return 0
@@ -199,8 +201,47 @@ def task_show_cmd(task_id: str, workspace: str | None = None, as_json: bool = Fa
         lines.append("Blockers: " + "; ".join(task["blockers"]))
     if task.get("decisions"):
         lines.append("Decisions: " + ", ".join(task["decisions"]))
+    if task.get("target_files"):
+        lines.append("Target files: " + ", ".join(task["target_files"]))
     lines.append(f"Next action: {task.get('next_action', '')}")
     _emit(task, "\n".join(lines), as_json=as_json)
+    return 0
+
+
+def task_batches_cmd(
+    active_only: bool = False,
+    workspace: str | None = None,
+    as_json: bool = False,
+) -> int:
+    paths = _active_paths(workspace)
+    report = plan_task_batches(paths, include_backlog=not active_only)
+    if as_json:
+        _emit(report, "", as_json=True)
+        return 0
+    lines = [
+        f"Task file-affinity batches (surgical read threshold: >{report['max_full_read_lines']} lines):"
+    ]
+    if not report["batches"]:
+        lines.append("- No mapped open tasks found.")
+    for batch in report["batches"]:
+        mode = "single-pass batch" if batch["single_pass_recommended"] else "single task"
+        lines.append(f"- {batch['batch_id']} [{mode}]:")
+        if batch["shared_files"]:
+            lines.append("  Shared files: " + ", ".join(batch["shared_files"]))
+        for f in batch["all_files"]:
+            if f["lines"] is None:
+                lines.append(f"  File: {f['path']} (missing/new)")
+            elif f["surgical_read"]:
+                lines.append(f"  File: {f['path']} ({f['lines']} lines -> SURGICAL/RANGE READ ONLY)")
+            else:
+                lines.append(f"  File: {f['path']} ({f['lines']} lines)")
+        for t in batch["tasks"]:
+            lines.append(f"  * {t['id']} [{t['status']}] {t['title']} ({', '.join(t['target_files'])})")
+    if report["unmapped_tasks"]:
+        lines.append("Unmapped tasks (map `--file` during planning before execution):")
+        for t in report["unmapped_tasks"]:
+            lines.append(f"  * {t['id']} [{t['status']}] {t['title']}")
+    _emit(report, "\n".join(lines), as_json=False)
     return 0
 
 
@@ -657,7 +698,7 @@ def help_cmd(as_json: bool = False) -> int:
     text = (
         "Session Manager commands:\n"
         "  init | recover | status | handoff | compact [--dry-run] | audit [--fix]\n"
-        "  task start|list|show|update|complete|cancel\n"
+        "  task start|list|show|update|batches|complete|cancel\n"
         "  decision record|list|show|status\n"
         "  optimize [symptom] [--cmd ...] [--sql ...] [--profile-py ...]\n"
         "  index rebuild | index query\n"
@@ -713,6 +754,7 @@ def build_parser() -> argparse.ArgumentParser:
     t_start.add_argument("title", nargs="+")
     t_start.add_argument("--objective")
     t_start.add_argument("--criterion", action="append", dest="criteria")
+    t_start.add_argument("--file", action="append", dest="target_files")
 
     t_list = task_sub.add_parser("list", parents=[common])
     t_list.add_argument("--status", choices=VALID_TASK_STATUSES)
@@ -733,6 +775,11 @@ def build_parser() -> argparse.ArgumentParser:
     t_upd.add_argument("--decision")
     t_upd.add_argument("--add-criterion")
     t_upd.add_argument("--check-criterion", type=int)
+    t_upd.add_argument("--file", action="append", dest="add_files")
+    t_upd.add_argument("--clear-files", action="store_true")
+
+    t_batches = task_sub.add_parser("batches", parents=[common])
+    t_batches.add_argument("--active-only", action="store_true")
 
     t_comp = task_sub.add_parser("complete", parents=[common])
     t_comp.add_argument("id")
@@ -839,6 +886,7 @@ def main(argv: list[str] | None = None) -> int:
                 " ".join(args.title),
                 objective=args.objective,
                 criteria=args.criteria,
+                target_files=args.target_files,
                 workspace=ws,
                 as_json=as_json,
             )
@@ -866,7 +914,11 @@ def main(argv: list[str] | None = None) -> int:
                 decision_id=args.decision,
                 add_criterion=args.add_criterion,
                 check_criterion=args.check_criterion,
+                add_files=args.add_files,
+                clear_files=args.clear_files,
             )
+        if tc == "batches":
+            return task_batches_cmd(active_only=args.active_only, workspace=ws, as_json=as_json)
         if tc == "complete":
             return task_complete_cmd(
                 args.id,

@@ -15,6 +15,7 @@
   - [ ] criterion
 - Progress:
 - Evidence:
+- Target files: path/to/file.py:10-50
 - Next action:
 -->
 

@@ -39,6 +39,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "max_completed_tasks": 5,
     "max_task_progress_items": 5,
     "max_task_evidence_items": 5,
+    "max_full_read_lines": 300,
     "archive_completed": False,
 }
 

@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.2.0
+
+- Added planning-phase target file mapping (`--file` on `task start` and
+  `task update`, plus `--clear-files`) persisted as `- Target files:` in
+  `TASKS.md` and indexed in SQLite schema v3.
+- Added `/session-manager task batches [--active-only]` (`plan_task_batches` in
+  `sm_tasks.py`) to group open tasks sharing target files into single-pass
+  execution batches.
+- Added `max_full_read_lines` (`300` by default in `config.json` and
+  `validate_skill.py`) so `task batches` flags large files with
+  `surgical_read: true` and `SKILL.md` directs agents to use line-range/symbol
+  reads instead of loading huge files in full.
+
 ## 1.1.0
 
 - Added explicit per-file and combined recovery context budgets (`max_context_lines`,

@@ -530,6 +530,91 @@ class FullModulesIntegrationTests(unittest.TestCase):
         r_pt = route_request("preciso compactar arquivos grandes do contexto")
         self.assertEqual(r_pt["module"], "compact")
 
+    def test_task_file_mapping_batches_and_surgical_read_flag(self):
+        _run_cli(self.root, "init")
+        _run_cli(self.root, "index", "rebuild")
+
+        # Create a large (>300 lines) file and a small file in workspace.
+        (self.root / "llm.py").write_text("\n".join(f"# line {i}" for i in range(350)), encoding="utf-8")
+        (self.root / "docs.md").write_text("# Docs\nShort guide\n", encoding="utf-8")
+
+        t1 = json.loads(
+            _run_cli(
+                self.root,
+                "task",
+                "start",
+                "Add tool schema",
+                "--file",
+                "llm.py:10-30",
+                "--json",
+            ).stdout
+        )
+        t2 = json.loads(
+            _run_cli(
+                self.root,
+                "task",
+                "start",
+                "Register tool handler",
+                "--file",
+                "llm.py#register_tool",
+                "--file",
+                "docs.md:1-10",
+                "--json",
+            ).stdout
+        )
+        t3 = json.loads(
+            _run_cli(self.root, "task", "start", "Update README", "--file", "docs.md", "--json").stdout
+        )
+        # Task with an unrelated small file and an unmapped task.
+        (self.root / "helper.py").write_text("def ok():\n    return True\n", encoding="utf-8")
+        t4 = json.loads(
+            _run_cli(self.root, "task", "start", "Tweak helper", "--file", "helper.py", "--json").stdout
+        )
+        t5 = json.loads(_run_cli(self.root, "task", "start", "Unmapped task", "--json").stdout)
+
+        # Update target files on t1 (add and clear/re-add check).
+        _run_cli(self.root, "task", "update", t4["id"], "--file", "extra.py")
+        shown_t4 = json.loads(_run_cli(self.root, "task", "show", t4["id"], "--json").stdout)
+        self.assertEqual(shown_t4["target_files"], ["helper.py", "extra.py"])
+        _run_cli(self.root, "task", "update", t4["id"], "--clear-files", "--file", "helper.py")
+        shown_t4 = json.loads(_run_cli(self.root, "task", "show", t4["id"], "--json").stdout)
+        self.assertEqual(shown_t4["target_files"], ["helper.py"])
+
+        # Batches should group t1, t2, t3 together (connected via llm.py and docs.md).
+        batches_res = _run_cli(self.root, "task", "batches", "--json")
+        self.assertEqual(batches_res.returncode, 0, batches_res.stderr)
+        report = json.loads(batches_res.stdout)
+        self.assertEqual(report["max_full_read_lines"], 300)
+        self.assertEqual(len(report["batches"]), 2)
+
+        b1 = report["batches"][0]
+        self.assertTrue(b1["single_pass_recommended"])
+        self.assertEqual({t["id"] for t in b1["tasks"]}, {t1["id"], t2["id"], t3["id"]})
+        self.assertEqual(set(b1["shared_files"]), {"llm.py", "docs.md"})
+        file_flags = {f["path"]: f for f in b1["all_files"]}
+        self.assertTrue(file_flags["llm.py"]["surgical_read"])
+        self.assertEqual(file_flags["llm.py"]["lines"], 350)
+        self.assertFalse(file_flags["docs.md"]["surgical_read"])
+
+        b2 = report["batches"][1]
+        self.assertFalse(b2["single_pass_recommended"])
+        self.assertEqual([t["id"] for t in b2["tasks"]], [t4["id"]])
+        self.assertFalse(b2["all_files"][0]["surgical_read"])
+
+        self.assertEqual([t["id"] for t in report["unmapped_tasks"]], [t5["id"]])
+
+        # SQLite v3 should store and filter target_files.
+        self.assertEqual(get_schema_version(self.root / ".session-manager" / "index.sqlite"), 3)
+        q = json.loads(
+            _run_cli(self.root, "index", "query", "--table", "tasks", "--text", "llm.py", "--json").stdout
+        )
+        self.assertEqual({r["id"] for r in q["rows"]}, {t1["id"], t2["id"]})
+
+        # Router should accept `task batches`.
+        routed = route_request("/session-manager task batches")
+        self.assertEqual(routed["module"], "task")
+        self.assertEqual(routed["action"], "batches")
+
 
 if __name__ == "__main__":
     unittest.main()
