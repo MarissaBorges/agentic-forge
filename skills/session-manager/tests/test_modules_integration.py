@@ -328,6 +328,208 @@ class FullModulesIntegrationTests(unittest.TestCase):
         self.assertEqual(r_exists.returncode, 1)
         self.assertEqual((self.root / "AGENTS.md").read_text(encoding="utf-8"), "# Existing rules\n")
 
+    def test_context_budgets_audit_and_autofix_excess_completed(self):
+        _run_cli(self.root, "init")
+        _run_cli(self.root, "index", "rebuild")
+
+        # Oversized PROJECT_CONTEXT, SESSION, ADR, plus >5 completed tasks & bloated task bullets.
+        ctx = self.root / "PROJECT_CONTEXT.md"
+        ctx.write_text(
+            "\n".join(f"- Verbose architectural context item {i}: " + ("x" * 90) for i in range(210)),
+            encoding="utf-8",
+        )
+
+        sess = self.root / ".session-manager" / "SESSION.md"
+        sess.write_text("\n".join(f"- Session line {i}" for i in range(130)), encoding="utf-8")
+
+        adr = self.root / ".session-manager" / "decisions" / "0001-bloat.md"
+        adr.parent.mkdir(parents=True, exist_ok=True)
+        adr.write_text(
+            "# ADR-0001: Bloated\n\n- Status: accepted\n\n## Context\nctx\n\n## Decision\ndec\n\n"
+            + "\n".join(f"- Detail {i}" for i in range(130)),
+            encoding="utf-8",
+        )
+
+        # Create 7 closed tasks directly in TASKS.md, one with >5 progress bullets, plus an oversized body.
+        extra_tasks = []
+        for idx in range(1, 8):
+            prog = "\n".join(f"  - step {p}" for p in range(1, 8)) if idx == 1 else "  - done"
+            extra_tasks.append(
+                f"### SM-20261207-{idx:03d} — Closed task {idx}\n"
+                f"- Status: completed\n"
+                f"- Created: 2026-12-07T00:0{idx}:00+00:00\n"
+                f"- Updated: 2026-12-07T00:0{idx}:00+00:00\n"
+                f"- Objective: Ship item {idx}\n"
+                f"- Acceptance criteria:\n"
+                f"  - [x] Verified\n"
+                f"- Progress:\n{prog}\n"
+                f"- Evidence:\n  - test ok\n"
+                f"- Next action: Completed\n"
+            )
+        extra_tasks.extend(f"<!-- filler {i} -->" for i in range(120))
+        tasks_path = self.root / ".session-manager" / "TASKS.md"
+        tasks_path.write_text(
+            "# Tasks\n\n## Active\n\n## Backlog\n\n## Completed\n\n" + "\n".join(extra_tasks),
+            encoding="utf-8",
+        )
+
+        r_aud = _run_cli(self.root, "audit", "--json")
+        self.assertEqual(r_aud.returncode, 1)
+        report = json.loads(r_aud.stdout)
+        codes = {f["code"] for f in report["findings"]}
+        self.assertIn("OVERSIZED_CONTEXT", codes)
+        self.assertIn("OVERSIZED_SESSION", codes)
+        self.assertIn("OVERSIZED_ADR", codes)
+        self.assertIn("OVERSIZED_TASKS", codes)
+        self.assertIn("EXCESS_COMPLETED_TASKS", codes)
+        self.assertIn("BLOATED_TASK_ENTRY", codes)
+        self.assertIn("RECOVERY_BUDGET_EXCEEDED", codes)
+
+        # `audit --fix` archives excess completed tasks and syncs SQLite cleanly.
+        r_fix = _run_cli(self.root, "audit", "--fix", "--json")
+        fix_report = json.loads(r_fix.stdout)
+        fix_codes = {f["code"] for f in fix_report["findings"]}
+        self.assertNotIn("EXCESS_COMPLETED_TASKS", fix_codes)
+        self.assertNotIn("SQLITE_DRIFT", fix_codes)
+        self.assertTrue(any("Archived 2 excess" in fx for fx in fix_report["applied_fixes"]))
+
+        # Verify archived tasks landed in archive file.
+        archive_files = list((self.root / ".session-manager" / "archive").glob("TASKS-*.md"))
+        self.assertTrue(archive_files)
+        arch_text = archive_files[0].read_text(encoding="utf-8")
+        self.assertIn("SM-20261207-001", arch_text)
+        self.assertIn("SM-20261207-002", arch_text)
+
+    def test_task_rolling_caps_auto_archive_and_no_id_collision(self):
+        _run_cli(self.root, "init")
+        t1 = json.loads(_run_cli(self.root, "task", "start", "Rolling cap task", "--json").stdout)
+
+        for i in range(1, 8):
+            _run_cli(
+                self.root,
+                "task",
+                "update",
+                t1["id"],
+                "--progress",
+                f"progress-{i}",
+                "--evidence",
+                f"evidence-{i}",
+            )
+        shown = json.loads(_run_cli(self.root, "task", "show", t1["id"], "--json").stdout)
+        self.assertEqual(shown["progress"], ["progress-3", "progress-4", "progress-5", "progress-6", "progress-7"])
+        self.assertEqual(shown["evidence"], ["evidence-3", "evidence-4", "evidence-5", "evidence-6", "evidence-7"])
+
+        # Complete 6 tasks total; oldest should auto-archive keeping 5 closed tasks in TASKS.md.
+        _run_cli(self.root, "task", "complete", t1["id"], "--verify-all")
+        created_ids = [t1["id"]]
+        for i in range(2, 7):
+            ti = json.loads(_run_cli(self.root, "task", "start", f"Task {i}", "--json").stdout)
+            created_ids.append(ti["id"])
+            self.assertEqual(_run_cli(self.root, "task", "complete", ti["id"], "--verify-all").returncode, 0)
+
+        listed = json.loads(_run_cli(self.root, "task", "list", "--all", "--json").stdout)
+        self.assertEqual(len(listed["tasks"]), 5)
+        self.assertNotIn(t1["id"], [t["id"] for t in listed["tasks"]])
+
+        # Starting a new task same day after archiving must NOT reuse the archived ID (-001) or collide.
+        t7 = json.loads(_run_cli(self.root, "task", "start", "Post-archive task", "--json").stdout)
+        self.assertNotIn(t7["id"], created_ids)
+        self.assertTrue(t7["id"].endswith("-007"))
+
+    def test_compact_dry_run_and_apply_and_handoff_caps(self):
+        _run_cli(self.root, "init")
+        _run_cli(self.root, "index", "rebuild")
+
+        # Create bloated task & excess completed tasks + oversized PROJECT_CONTEXT.md.
+        t_active = json.loads(_run_cli(self.root, "task", "start", "Active work", "--json").stdout)
+        tasks_path = self.root / ".session-manager" / "TASKS.md"
+        raw = tasks_path.read_text(encoding="utf-8")
+        raw = raw.replace(
+            "- Progress:",
+            "- Progress:\n" + "\n".join(f"  - manual progress {i}" for i in range(1, 8)),
+            1,
+        )
+        for idx in range(10, 17):
+            raw += (
+                f"\n### SM-20261201-{idx:03d} — Old closed {idx}\n"
+                f"- Status: completed\n"
+                f"- Created: 2026-12-01T00:{idx}:00+00:00\n"
+                f"- Updated: 2026-12-01T00:{idx}:00+00:00\n"
+                f"- Objective: Old {idx}\n"
+                f"- Acceptance criteria:\n  - [x] ok\n"
+                f"- Progress:\n  - done\n"
+                f"- Evidence:\n  - ok\n"
+                f"- Next action: Completed\n"
+            )
+        tasks_path.write_text(raw, encoding="utf-8")
+        (self.root / "PROJECT_CONTEXT.md").write_text(
+            "\n".join(f"- Fact {i}" for i in range(200)), encoding="utf-8"
+        )
+
+        # Dry run makes no changes.
+        before_tasks = tasks_path.read_text(encoding="utf-8")
+        r_dry = _run_cli(self.root, "compact", "--dry-run", "--json")
+        self.assertEqual(r_dry.returncode, 0, r_dry.stderr)
+        dry_data = json.loads(r_dry.stdout)
+        self.assertTrue(dry_data["dry_run"])
+        self.assertEqual(len(dry_data["archived_tasks"]), 2)
+        self.assertEqual(len(dry_data["trimmed_tasks"]), 1)
+        self.assertEqual(tasks_path.read_text(encoding="utf-8"), before_tasks)
+
+        # Live compact archives excess, trims active task, syncs SQLite, and flags PROJECT_CONTEXT.md.
+        r_live = _run_cli(self.root, "compact", "--json")
+        self.assertEqual(r_live.returncode, 0, r_live.stderr)
+        live_data = json.loads(r_live.stdout)
+        self.assertEqual(len(live_data["archived_tasks"]), 2)
+        self.assertEqual(len(live_data["trimmed_tasks"]), 1)
+        self.assertTrue(
+            any(m["path"] == "PROJECT_CONTEXT.md" for m in live_data["manual_distillation_needed"])
+        )
+        shown = json.loads(_run_cli(self.root, "task", "show", t_active["id"], "--json").stdout)
+        self.assertEqual(len(shown["progress"]), 5)
+
+        # Handoff caps carried-over verbose SESSION.md sections and reports metrics.
+        sess_path = self.root / ".session-manager" / "SESSION.md"
+        sess_path.write_text(
+            "# Session Snapshot\n\n## Files changed\n"
+            + "\n".join(f"- M file_{i}.py" for i in range(30))
+            + "\n\n## Verification\n"
+            + "\n".join(f"- check {i}" for i in range(12))
+            + "\n",
+            encoding="utf-8",
+        )
+        ho = json.loads(_run_cli(self.root, "handoff", "--json").stdout)
+        self.assertFalse(ho["over_budget"])
+        self.assertLessEqual(ho["lines"], 100)
+        new_sess = sess_path.read_text(encoding="utf-8")
+        self.assertIn("(+15 more)", new_sess)
+
+    def test_recover_optimize_and_router_budget_support(self):
+        _run_cli(self.root, "init")
+        (self.root / "PROJECT_CONTEXT.md").write_text(
+            "\n".join(f"- Context line {i}" for i in range(210)), encoding="utf-8"
+        )
+
+        rec = json.loads(_run_cli(self.root, "recover", "--json").stdout)
+        self.assertIn("context_budget", rec)
+        self.assertTrue(rec["warnings"])
+        self.assertTrue(any("PROJECT_CONTEXT.md" in w for w in rec["warnings"]))
+
+        opt = json.loads(_run_cli(self.root, "optimize", "Slow context", "--json").stdout)
+        self.assertTrue(
+            any("PROJECT_CONTEXT.md" in f["evidence"] for f in opt["findings"])
+        )
+
+        r_cmd = route_request("/session-manager compact --dry-run")
+        self.assertEqual(r_cmd["module"], "compact")
+        self.assertEqual(r_cmd["risk"], "reversible")
+
+        r_typo = route_request("/session-manager compac")
+        self.assertEqual(r_typo["module"], "compact")
+
+        r_pt = route_request("preciso compactar arquivos grandes do contexto")
+        self.assertEqual(r_pt["module"], "compact")
+
 
 if __name__ == "__main__":
     unittest.main()

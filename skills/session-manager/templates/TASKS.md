@@ -1,6 +1,7 @@
 # Tasks
 
-<!-- Session Manager task records. Markdown is authoritative. -->
+<!-- Session Manager task records. Markdown is authoritative.
+     Budget: <= 180 lines / 10 KB; max 5 Progress and 5 Evidence bullets per task; archive older closed tasks. -->
 
 ## Active
 

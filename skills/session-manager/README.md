@@ -41,9 +41,10 @@ slash-command registration varies by platform; see `adapters/README.md`.
 | `task update <id> ...` | Update status, progress, evidence, blockers, or decision links |
 | `task complete <id>` | Verify acceptance criteria and complete/archive a task |
 | `task cancel <id>` | Cancel a task with reason |
-| `handoff` | Collect Git/task/decision state and write a verified `SESSION.md` snapshot |
+| `handoff` | Collect Git/task/decision state and write a verified, bounded `SESSION.md` snapshot |
+| `compact [--dry-run]` | Archive excess closed tasks, trim bloated task bullets, and flag oversized files for distillation |
 | `optimize <symptom>` | Diagnose performance/context overhead with timings, SQL plans, and baselines |
-| `audit [--fix]` | Validate files, links, secrets, ADRs, contradictions, and SQLite drift |
+| `audit [--fix]` | Validate files, links, secrets, ADRs, size/token budgets, contradictions, and SQLite drift |
 | `decision record <text>` | Record a numbered ADR, detect conflicts, and link tasks/context |
 | `decision list` | List recorded ADRs |
 | `decision show <id>` | Show an ADR's full contents |
@@ -94,6 +95,7 @@ python -B scripts/session_manager.py task start "Investigate item matching"
 python -B scripts/session_manager.py task list
 python -B scripts/session_manager.py decision record "Use SQLite rebuildable index"
 python -B scripts/session_manager.py handoff
+python -B scripts/session_manager.py compact --dry-run
 python -B scripts/session_manager.py optimize "Slow query" --save-baseline
 python -B scripts/session_manager.py audit --fix
 ```
@@ -115,11 +117,25 @@ python -B scripts/validate_skill.py
 - Scripts do not execute arbitrary shell commands or edit source code.
 - Missing evidence is reported rather than fabricated.
 
+## Context budgets
+
+To keep context files lean so they save tokens instead of consuming the
+context window, `config.json` enforces these defaults:
+
+| Artifact | Default Budget | Enforcement |
+|---|---|---|
+| `PROJECT_CONTEXT.md` | `<= 180` lines / `<= 10 KB` | Flagged by `recover`, `audit`, `optimize`, `compact` |
+| `.session-manager/SESSION.md` | `<= 100` lines / `<= 6 KB` | Capped sections on `handoff`; flagged on `recover`/`audit` |
+| `.session-manager/TASKS.md` | `<= 180` lines / `<= 10 KB` | Rolling 5-item caps on progress/evidence; auto-archive >5 closed tasks |
+| `.session-manager/decisions/*.md` | `<= 120` lines / `<= 8 KB` | Flagged by `audit`, `optimize`, `compact` |
+| Combined recovery read | `<= 4500` est. tokens | Flagged when `PROJECT_CONTEXT.md` + `SESSION.md` + `TASKS.md` exceed limit |
+
 ## Tips & best practices
 
 - **Start every session with `recover`:** avoid asking the agent to read the whole repository; `recover` loads only `SESSION.md`, `PROJECT_CONTEXT.md`, active tasks, and Git state.
-- **Keep `SESSION.md` short:** treat it as a baton pass (current task, changed files, verification results, blockers, next 1–3 actions), not a full project doc.
-- **Keep `PROJECT_CONTEXT.md` factual:** update `Last verified` when stack, architecture, or workflows change.
+- **Keep `SESSION.md` short:** treat it as a baton pass (`<= 100` lines / `<= 6 KB`: current task, changed files, verification results, blockers, next 1–3 actions), not a full project doc.
+- **Keep `PROJECT_CONTEXT.md` factual and distilled:** replace stale bullets in place, update `Last verified` when stack or workflows change, and move deep specs or raw logs to `.session-manager/notes/`.
+- **Run `compact` when warned:** losslessly archives older completed tasks to `.session-manager/archive/`, trims bloated task bullet lists, and highlights oversized files that need distillation.
 - **Verify criteria before `task complete`:** record concrete evidence (`unittest`, `phpstan`, `curl`, etc.) before closing tasks.
 - **Use `handoff` + new chat on long conversations:** when a chat gets very long, approve the agent's suggestion to run `handoff` and start a fresh chat using the generated `/session-manager recover` prompt — this keeps token usage lean and responses sharp.
 - **Run `audit --fix` periodically:** catches broken links, oversized snapshots, accidental secrets, and SQLite/Markdown drift.

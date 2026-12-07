@@ -14,6 +14,8 @@ _ALIASES = {
     "staus": "status",
     "handof": "handoff",
     "audti": "audit",
+    "compac": "compact",
+    "compct": "compact",
     "decison": "decision",
     "decisions": "decision",
     "tasks": "task",
@@ -58,7 +60,7 @@ def route_request(raw_input: str) -> dict[str, Any]:
     head = _ALIASES.get(tokens[0].lower(), tokens[0].lower())
     rest = " ".join(tokens[1:]).strip()
 
-    if head in ("help", "init", "recover", "status", "handoff", "audit"):
+    if head in ("help", "init", "recover", "status", "handoff", "audit", "compact"):
         return {
             "raw": raw_input,
             "module": head,
@@ -162,6 +164,27 @@ def route_request(raw_input: str) -> dict[str, Any]:
             "risk": "reversible",
             "interaction_mode": "execute",
             "reason": "Matched natural-language context audit intent.",
+        }
+    if any(
+        k in lower
+        for k in (
+            "compactar",
+            "enxugar",
+            "trim context",
+            "compact context",
+            "contexto grande",
+            "arquivos grandes",
+            "muito grande",
+        )
+    ):
+        return {
+            "raw": raw_input,
+            "module": "compact",
+            "action": "run",
+            "args": cleaned,
+            "risk": "reversible",
+            "interaction_mode": "execute",
+            "reason": "Matched natural-language context compaction intent.",
         }
     if any(k in lower for k in ("decisão", "decisao", "adr", "arquitetural")):
         return {

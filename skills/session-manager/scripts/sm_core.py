@@ -27,8 +27,18 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "timezone": "UTC",
     "task_id_prefix": "SM",
     "sqlite_gitignored_by_default": True,
-    "max_session_lines": 150,
-    "max_session_bytes": 12288,
+    "max_session_lines": 100,
+    "max_session_bytes": 6144,
+    "max_context_lines": 180,
+    "max_context_bytes": 10240,
+    "max_tasks_lines": 180,
+    "max_tasks_bytes": 10240,
+    "max_adr_lines": 120,
+    "max_adr_bytes": 8192,
+    "max_recovery_tokens": 4500,
+    "max_completed_tasks": 5,
+    "max_task_progress_items": 5,
+    "max_task_evidence_items": 5,
     "archive_completed": False,
 }
 
@@ -254,3 +264,74 @@ def discover_agent_instructions(root: Path) -> list[dict[str, str]]:
             kind = "directory" if candidate.is_dir() else "file"
             found.append({"path": rel, "platform": platform, "kind": kind})
     return found
+
+
+def evaluate_context_budgets(paths: SkillPaths) -> dict[str, Any]:
+    """Measure line/byte/token footprint of context artifacts against configured budgets."""
+    cfg = paths.config
+    specs: list[tuple[str, Path, int, int]] = [
+        (
+            "context",
+            paths.project_context,
+            int(cfg.get("max_context_lines", 180)),
+            int(cfg.get("max_context_bytes", 10240)),
+        ),
+        (
+            "session",
+            paths.session_file,
+            int(cfg.get("max_session_lines", 100)),
+            int(cfg.get("max_session_bytes", 6144)),
+        ),
+        (
+            "tasks",
+            paths.tasks_file,
+            int(cfg.get("max_tasks_lines", 180)),
+            int(cfg.get("max_tasks_bytes", 10240)),
+        ),
+    ]
+    if paths.decisions_dir.exists():
+        max_adr_lines = int(cfg.get("max_adr_lines", 120))
+        max_adr_bytes = int(cfg.get("max_adr_bytes", 8192))
+        for adr_path in sorted(paths.decisions_dir.glob("*.md")):
+            specs.append(("adr", adr_path, max_adr_lines, max_adr_bytes))
+
+    files: list[dict[str, Any]] = []
+    total_bytes = 0
+    recovery_bytes = 0
+    for role, file_path, max_lines, max_bytes in specs:
+        if not file_path.exists():
+            continue
+        text = file_path.read_text(encoding="utf-8")
+        line_count = len(text.splitlines())
+        byte_count = len(text.encode("utf-8"))
+        est_tokens = max(1, byte_count // 4) if byte_count else 0
+        over_budget = line_count > max_lines or byte_count > max_bytes
+        total_bytes += byte_count
+        if role in ("context", "session", "tasks"):
+            recovery_bytes += byte_count
+        files.append(
+            {
+                "role": role,
+                "path": relpath(file_path, paths.root),
+                "lines": line_count,
+                "bytes": byte_count,
+                "est_tokens": est_tokens,
+                "max_lines": max_lines,
+                "max_bytes": max_bytes,
+                "over_budget": over_budget,
+            }
+        )
+
+    max_recovery_tokens = int(cfg.get("max_recovery_tokens", 4500))
+    recovery_est_tokens = recovery_bytes // 4 if recovery_bytes else 0
+    over_budget_files = [f for f in files if f["over_budget"]]
+    return {
+        "files": files,
+        "total_bytes": total_bytes,
+        "est_tokens": total_bytes // 4 if total_bytes else 0,
+        "recovery_bytes": recovery_bytes,
+        "recovery_est_tokens": recovery_est_tokens,
+        "max_recovery_tokens": max_recovery_tokens,
+        "recovery_over_budget": recovery_est_tokens > max_recovery_tokens,
+        "over_budget_files": over_budget_files,
+    }

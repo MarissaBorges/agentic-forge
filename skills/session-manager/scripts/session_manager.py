@@ -13,7 +13,7 @@ _SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
-from sm_audit_optimize import run_audit, run_optimize  # noqa: E402
+from sm_audit_optimize import run_audit, run_compact, run_optimize  # noqa: E402
 from sm_core import (  # noqa: E402
     ADAPTERS_DIR,
     DEFAULT_CONFIG,
@@ -318,6 +318,9 @@ def recover_cmd(workspace: str | None = None, as_json: bool = False) -> int:
     if report["next_actions"]:
         lines.append("Suggested next actions:")
         lines.extend(f"{idx}. {a}" for idx, a in enumerate(report["next_actions"], start=1))
+    if report.get("warnings"):
+        lines.append("Budget warnings:")
+        lines.extend(f"- {w}" for w in report["warnings"])
     _emit(report, "\n".join(lines), as_json=as_json)
     return 0
 
@@ -353,6 +356,11 @@ def handoff(
         f"Session handoff saved and verified: {result['session_file']} "
         f"(branch={result['branch']}, active_task={result['active_task']}, files_changed={result['files_changed']})."
     )
+    if result.get("over_budget"):
+        msg += (
+            f"\nWarning: SESSION.md is over budget ({result['lines']} lines / {result['bytes']} bytes). "
+            "Trim verbose bullets or run `compact`."
+        )
     _emit(result, msg, as_json=as_json)
     return 0
 
@@ -419,6 +427,29 @@ def audit(fix: bool = False, workspace: str | None = None, as_json: bool = False
         lines.append(f"{report['blocking_count']} blocking issue(s) found ({report['info_count']} info).")
     _emit(report, "\n".join(lines), as_json=as_json)
     return 0 if report["passed"] else 1
+
+
+def compact_cmd(dry_run: bool = False, workspace: str | None = None, as_json: bool = False) -> int:
+    paths = _active_paths(workspace)
+    result = run_compact(paths, dry_run=dry_run)
+    prefix = "[dry-run] " if dry_run else ""
+    before_tok = result["before"]["recovery_est_tokens"]
+    after_tok = result["after"]["recovery_est_tokens"]
+    lines = [
+        f"{prefix}Context compaction ({paths.root.name}):",
+        f"- Recovery footprint: ~{before_tok} -> ~{after_tok} est. tokens (limit: {result['after']['max_recovery_tokens']})",
+        f"- Closed tasks archived: {len(result['archived_tasks'])}"
+        + (f" ({result['archive_file']})" if result.get("archive_file") else ""),
+        f"- Task entries trimmed: {len(result['trimmed_tasks'])}",
+    ]
+    if result["manual_distillation_needed"]:
+        lines.append("Manual distillation recommended:")
+        for item in result["manual_distillation_needed"]:
+            lines.append(f"  - {item['path']}: {item['guidance']}")
+    else:
+        lines.append("All context artifacts are within configured budgets.")
+    _emit(result, "\n".join(lines), as_json=as_json)
+    return 0
 
 
 def optimize_cmd(
@@ -625,7 +656,7 @@ def adapter_cmd(
 def help_cmd(as_json: bool = False) -> int:
     text = (
         "Session Manager commands:\n"
-        "  init | recover | status | handoff | audit [--fix]\n"
+        "  init | recover | status | handoff | compact [--dry-run] | audit [--fix]\n"
         "  task start|list|show|update|complete|cancel\n"
         "  decision record|list|show|status\n"
         "  optimize [symptom] [--cmd ...] [--sql ...] [--profile-py ...]\n"
@@ -654,6 +685,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     audit_p = sub.add_parser("audit", parents=[common])
     audit_p.add_argument("--fix", action="store_true", help="Apply safe autonomous fixes")
+
+    compact_p = sub.add_parser("compact", parents=[common])
+    compact_p.add_argument("--dry-run", action="store_true", help="Preview compaction without modifying files")
 
     handoff_p = sub.add_parser("handoff", parents=[common])
     handoff_p.add_argument("--summary")
@@ -772,6 +806,8 @@ def main(argv: list[str] | None = None) -> int:
         return status(workspace=ws, as_json=as_json)
     if args.command == "audit":
         return audit(fix=args.fix, workspace=ws, as_json=as_json)
+    if args.command == "compact":
+        return compact_cmd(dry_run=args.dry_run, workspace=ws, as_json=as_json)
     if args.command == "handoff":
         return handoff(
             summary=args.summary,

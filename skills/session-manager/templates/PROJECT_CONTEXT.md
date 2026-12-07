@@ -1,6 +1,7 @@
 # Project Context
 
 > Maintained by Session Manager. Confirm facts against the repository.
+> Budget: <= 180 lines / 10 KB. Keep only stable, essential facts; offload deep specs to `.session-manager/notes/`.
 > Last verified: YYYY-MM-DD
 
 ## 1. Project overview
@@ -54,5 +55,5 @@
 -
 
 ## 12. Context maintenance
-- Update this file when stable architecture, stack, domain rules, or workflows change.
-- Keep transient task progress in `.session-manager/SESSION.md`.
+- Replace/distill stale bullets in place; never append session logs, code blocks, or raw command output.
+- Keep transient task progress in `.session-manager/SESSION.md` and deep notes in `.session-manager/notes/`.

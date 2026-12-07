@@ -1,6 +1,6 @@
 # Session Snapshot
 
-> Keep this file concise. It is a handoff, not a project encyclopedia.
+> Budget: <= 100 lines / 6 KB. Overwrite as a concise handoff baton pass — no full logs, code dumps, or project encyclopedia.
 
 - Updated:
 - Project:

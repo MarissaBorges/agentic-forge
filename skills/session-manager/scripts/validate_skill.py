@@ -41,7 +41,20 @@ if skill_path.is_file():
 config_path = ROOT / "templates/config.json"
 if config_path.is_file():
     try:
-        json.loads(config_path.read_text(encoding="utf-8"))
+        cfg_data = json.loads(config_path.read_text(encoding="utf-8"))
+        required_budget_keys = [
+            "max_session_lines",
+            "max_context_lines",
+            "max_tasks_lines",
+            "max_adr_lines",
+            "max_recovery_tokens",
+            "max_completed_tasks",
+            "max_task_progress_items",
+            "max_task_evidence_items",
+        ]
+        for key in required_budget_keys:
+            if key not in cfg_data:
+                issues.append(f"templates/config.json missing budget key: {key}")
     except json.JSONDecodeError as exc:
         issues.append(f"templates/config.json invalid JSON: {exc}")
 

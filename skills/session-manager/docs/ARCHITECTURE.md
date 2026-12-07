@@ -15,15 +15,18 @@ edit application source, run arbitrary commands, or make architectural choices.
 
 ## State hierarchy
 
-| Layer | Artifact | Loading policy |
-|---|---|---|
-| Session | `.session-manager/SESSION.md` | Always on recovery; keep short |
-| Project | `PROJECT_CONTEXT.md` | Always on recovery |
-| Task | `.session-manager/TASKS.md` | When work is active |
-| Decisions | `.session-manager/decisions/` | Relevant decisions only |
-| Technical notes | `.session-manager/notes/` | On demand |
-| History | Git log + archive | On demand |
-| Index | `.session-manager/index.sqlite` | Query when useful; rebuildable |
+| Layer | Artifact | Default Budget | Loading policy |
+|---|---|---|---|
+| Session | `.session-manager/SESSION.md` | `<= 100` lines / `<= 6 KB` | Always on recovery; overwrite concisely |
+| Project | `PROJECT_CONTEXT.md` | `<= 180` lines / `<= 10 KB` | Always on recovery; distill in place |
+| Task | `.session-manager/TASKS.md` | `<= 180` lines / `<= 10 KB` | When work is active; cap bullets & archive closed |
+| Decisions | `.session-manager/decisions/` | `<= 120` lines / `<= 8 KB` / ADR | Relevant decisions only |
+| Technical notes | `.session-manager/notes/` | Unbounded on demand | Offloaded deep specs/logs; read on demand |
+| History | Git log + archive | On demand | On demand |
+| Index | `.session-manager/index.sqlite` | Rebuildable cache | Query when useful; rebuildable |
+
+The combined recovery read (`PROJECT_CONTEXT.md` + `SESSION.md` + `TASKS.md`)
+targets `<= 4500` estimated tokens (`max_recovery_tokens` in `config.json`).
 
 ## Data flow
 

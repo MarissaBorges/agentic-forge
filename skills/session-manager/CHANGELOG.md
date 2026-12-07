@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.1.0
+
+- Added explicit per-file and combined recovery context budgets (`max_context_lines`,
+  `max_context_bytes`, `max_tasks_lines`, `max_tasks_bytes`, `max_adr_lines`,
+  `max_adr_bytes`, `max_recovery_tokens`, `max_completed_tasks`,
+  `max_task_progress_items`, `max_task_evidence_items`) and tightened `SESSION.md`
+  defaults (`100` lines / `6144` bytes).
+- Added `/session-manager compact [--dry-run]` (`run_compact`) and intent router
+  support (`compact`, `compac`, and PT-BR/EN natural-language compaction phrases)
+  to archive excess closed tasks, trim bloated task bullet histories, and guide
+  distillation of oversized files.
+- Enforced rolling caps on task `progress`/`evidence` entries, automatic
+  archiving of excess closed tasks (>5 by default), and collision-safe task ID
+  generation across `TASKS.md` and `.session-manager/archive/`.
+- Added defensive section caps and size reporting in `handoff`, budget warnings in
+  `recover`, and expanded `audit` (`OVERSIZED_CONTEXT`, `OVERSIZED_TASKS`,
+  `OVERSIZED_ADR`, `RECOVERY_BUDGET_EXCEEDED`, `EXCESS_COMPLETED_TASKS`,
+  `BLOATED_TASK_ENTRY`) and `optimize`.
+- Updated `SKILL.md`, templates, adapters, docs, and `validate_skill.py` with
+  anti-bloat rules and budget checks.
+
 ## 1.0.0
 
 - Complete implementation of all six modules across agent contract (`SKILL.md`)

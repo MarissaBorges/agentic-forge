@@ -8,7 +8,7 @@ description: >
   preserve decisions, prepare a handoff, or audit project context.
 compatibility: Antigravity, Claude Code, Codex, and other agentic coding environments.
 metadata:
-  version: 1.0.0
+  version: 1.1.0
   persistence: files
   autonomy: autonomous-with-safety-boundaries
 ---
@@ -55,6 +55,7 @@ Recognize both slash commands and natural-language equivalents.
 /session-manager task complete <id>
 /session-manager task cancel <id>
 /session-manager handoff
+/session-manager compact [--dry-run]
 /session-manager optimize <problem description>
 /session-manager audit [--fix]
 /session-manager decision record <decision>
@@ -98,30 +99,35 @@ Read in this order, if present:
 Do not read the whole repository by default. If a file is absent, report it and
 continue with available evidence. Distinguish confirmed facts, inferences, and
 unknowns. Summarize current branch, uncommitted changes, active task, last
-checkpoint, constraints, and suggested next action.
+checkpoint, constraints, and suggested next action. If `recover` reports budget
+warnings, run `compact` and distill oversized files before continuing.
 
 ### 2. Task Tracking — `task`
 
 On `task start`, create a task record with a stable ID, title, objective,
 acceptance criteria, status, created/updated timestamps, evidence, and
-next action. Break down only as much as useful. Keep the active task in
-`.session-manager/TASKS.md`; archive completed tasks in
-`.session-manager/archive/` when configured. Never mark complete without
-checking acceptance criteria.
+next action. Break down only as much as useful. Keep each task concise (rolling
+cap of 5 progress bullets and 5 evidence bullets by default; summarize/replace
+older bullets rather than creating an exhaustive log). Keep active tasks in
+`.session-manager/TASKS.md`; older completed/cancelled tasks beyond
+`max_completed_tasks` (5 by default, or all when `archive_completed=true`) are
+archived in `.session-manager/archive/`. Never mark complete without checking
+acceptance criteria.
 
 ### 3. Session Handoff — `handoff`
 
-Create/update `.session-manager/SESSION.md` with:
+Overwrite `.session-manager/SESSION.md` (do not append session history) with:
 - project and branch;
 - current task and status;
-- changes made (with paths);
-- commands/tests and exact results;
-- decisions and assumptions;
+- changes made (with paths, max 15 entries);
+- commands/tests and exact results (latest 5 short lines, never raw logs);
+- decisions and assumptions (concise 1-line references);
 - blockers and unresolved questions;
 - next 1–3 concrete actions;
-- files that the next agent should read first.
+- files that the next agent should read first (max 8 paths).
 
-Keep it concise and actionable. Do not duplicate the entire project context.
+Keep it concise (`<= 100` lines / `<= 6 KB`) and actionable. Do not duplicate
+`PROJECT_CONTEXT.md` or full task records.
 
 #### Long-conversation / New-chat handoff
 
@@ -162,17 +168,51 @@ Never invent benchmark improvements or claim optimization without measurement.
 
 Record durable technical/product decisions as Markdown ADRs in
 `.session-manager/decisions/NNNN-short-title.md`, including context, decision,
-alternatives, consequences, status, and date. Update project context only when
-the decision changes a stable project fact. Do not turn transient preferences
-or unverified hypotheses into decisions.
+alternatives, consequences, status, and date. Keep each ADR concise (`<= 120`
+lines / `<= 8 KB`) and store deep benchmarks or design notes in
+`.session-manager/notes/` with a 1-line link. Update `PROJECT_CONTEXT.md` with
+only a 1-line link when the decision changes a stable project fact. Do not turn
+transient preferences or unverified hypotheses into decisions.
 
 ### 6. Context Integrity — `audit`
 
 Check required files, stale references, contradictory facts, duplicate task
-IDs, missing task metadata, invalid links, oversized session snapshots, and
+IDs, missing task metadata, invalid links, per-file size budgets, combined
+recovery token budgets, bloated task entries, excess completed tasks, and
 SQLite/Markdown index drift. Markdown is authoritative; SQLite is a rebuildable
-index. Report findings by severity. Fix safe formatting/index issues
-autonomously; do not silently resolve conflicting project facts.
+index. Report findings by severity. Fix safe formatting, archiving, and index
+issues autonomously (`audit --fix` or `compact`); do not silently resolve
+conflicting project facts.
+
+## Context budget and anti-bloat rules
+
+Context files exist to **save** context window tokens, never to consume them.
+Enforce these defaults (configured in `.session-manager/config.json`):
+
+| Artifact | Default Budget | Essential Content Only |
+|---|---|---|
+| `PROJECT_CONTEXT.md` | `<= 180` lines / `<= 10 KB` | Stable stack, architecture, repo map, commands, constraints, 1-line ADR links |
+| `.session-manager/SESSION.md` | `<= 100` lines / `<= 6 KB` | Baton-pass state: active task, changed paths, latest checks, blockers, next 1–3 actions |
+| `.session-manager/TASKS.md` | `<= 180` lines / `<= 10 KB` | Active/backlog tasks + at most 5 recent closed tasks; max 5 progress & 5 evidence bullets/task |
+| `.session-manager/decisions/*.md` | `<= 120` lines / `<= 8 KB` | Concise Context, Decision, Alternatives, Consequences |
+| Combined recovery read | `<= 4500` est. tokens | `PROJECT_CONTEXT.md` + `SESSION.md` + `TASKS.md` combined |
+
+Anti-bloat rules (mandatory for all writes to context files):
+1. **Never paste raw bulk data:** no source code blocks, full command/test stdout,
+   stack traces, full directory trees, or full `git diff`/`git log` dumps.
+2. **Overwrite/distill in place instead of appending:** keep `PROJECT_CONTEXT.md`
+   and `SESSION.md` current by replacing stale bullets and summarizing verbose
+   paragraphs rather than keeping a chronological diary.
+3. **Never duplicate facts across files:** stable facts belong in
+   `PROJECT_CONTEXT.md`, active work in `TASKS.md`, session baton pass in
+   `SESSION.md`, and architectural rationale in `decisions/`.
+4. **Offload deep detail on demand:** place lengthy specs, benchmark tables, or
+   investigation logs in `.session-manager/notes/<topic>.md` and reference them
+   with a single-line link.
+5. **Compact when warned:** whenever `recover`, `handoff`, or `audit` flags an
+   oversized file or exceeded recovery budget, run `compact` (which losslessly
+   archives excess closed tasks and trims old task bullets) and semantically
+   distill any remaining oversized Markdown file before finishing.
 
 ## Persistence model
 

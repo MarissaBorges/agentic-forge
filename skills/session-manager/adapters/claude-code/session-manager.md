@@ -1,6 +1,6 @@
 ---
 description: Invoke the cross-agent Session Manager skill without forking its contract.
-argument-hint: "[help|init|recover|status|task|handoff|optimize|audit|decision] ..."
+argument-hint: "[help|init|recover|status|task|handoff|compact|optimize|audit|decision] ..."
 ---
 
 # Session Manager Command Adapter (Claude Code)

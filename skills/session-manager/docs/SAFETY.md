@@ -7,6 +7,7 @@ Allowed without confirmation when scoped and recoverable:
 - Read files and inspect repository state.
 - Create missing Session Manager directories/templates.
 - Update Session Manager-owned Markdown files.
+- Run `compact` / `audit --fix` to archive excess closed tasks, trim bloated task bullet logs, and semantically distill oversized context files while preserving essential project facts.
 - Rebuild the local SQLite index.
 - Run non-destructive validation and focused tests.
 - Make small, reversible edits to Session Manager metadata.

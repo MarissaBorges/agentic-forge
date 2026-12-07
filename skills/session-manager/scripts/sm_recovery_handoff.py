@@ -10,6 +10,7 @@ from typing import Any
 from sm_core import (
     SkillPaths,
     discover_agent_instructions,
+    evaluate_context_budgets,
     git_snapshot,
     now_iso,
     relpath,
@@ -152,9 +153,26 @@ def build_recovery_report(paths: SkillPaths) -> dict[str, Any]:
     elif not context_exists and not session_exists:
         inferences.append("Session Manager has not been initialized in this workspace yet.")
 
+    budget = evaluate_context_budgets(paths)
+    warnings: list[str] = []
+    for item in budget["over_budget_files"]:
+        warnings.append(
+            f"{item['path']} exceeds budget ({item['lines']} lines / {item['bytes']} bytes; "
+            f"limit {item['max_lines']} lines / {item['max_bytes']} bytes)."
+        )
+    if budget["recovery_over_budget"]:
+        warnings.append(
+            f"Combined recovery artifacts (~{budget['recovery_est_tokens']} tokens) exceed "
+            f"max_recovery_tokens ({budget['max_recovery_tokens']})."
+        )
+
     next_actions: list[str] = []
     if not (paths.state_dir.exists() and context_exists and tasks_exists):
         next_actions.append("Run `session_manager.py init` to initialize missing Session Manager artifacts.")
+    if warnings:
+        next_actions.append(
+            "Run `compact` and distill oversized context files to stay within recovery token budget."
+        )
     if interrupted and interrupted.get("next_action"):
         next_actions.append(f"Resume {interrupted['id']}: {interrupted['next_action']}")
     elif not active_tasks:
@@ -177,6 +195,8 @@ def build_recovery_report(paths: SkillPaths) -> dict[str, Any]:
         "interrupted_task": interrupted,
         "decisions_count": len(decisions),
         "last_checkpoint": last_checkpoint,
+        "context_budget": budget,
+        "warnings": warnings,
         "confirmed_facts": confirmed_facts,
         "inferences": inferences,
         "unknowns": unknowns,
@@ -220,18 +240,26 @@ def create_handoff(
         progress_items.extend(primary["progress"][-5:])
     else:
         progress_items.extend(_extract_session_bullets(prev_text, "Progress"))
+    progress_items = [i for i in progress_items if i and i != "-"][-5:]
 
     changed_files: list[str] = []
     if git["dirty_files"]:
-        changed_files.extend(git["dirty_files"][:20])
+        dirty = git["dirty_files"]
+        changed_files.extend(dirty[:15])
+        if len(dirty) > 15:
+            changed_files.append(f"(+{len(dirty) - 15} more; run git status --short)")
     else:
-        changed_files.extend(_extract_session_bullets(prev_text, "Files changed"))
+        prev_changed = [i for i in _extract_session_bullets(prev_text, "Files changed") if i and i != "-"]
+        changed_files.extend(prev_changed[:15])
+        if len(prev_changed) > 15:
+            changed_files.append(f"(+{len(prev_changed) - 15} more)")
 
     verification_items = list(commands or [])
     if not verification_items and primary and primary.get("evidence"):
         verification_items.extend(primary["evidence"][-5:])
     if not verification_items:
         verification_items.extend(_extract_session_bullets(prev_text, "Verification"))
+    verification_items = [i for i in verification_items if i and i != "-"][-5:]
 
     decision_items = list(decisions or [])
     if not decision_items and adrs:
@@ -240,6 +268,7 @@ def create_handoff(
         )
     if not decision_items:
         decision_items.extend(_extract_session_bullets(prev_text, "Decisions / assumptions"))
+    decision_items = [i for i in decision_items if i and i != "-"][-5:]
 
     blocker_items = list(blockers or [])
     if not blocker_items:
@@ -248,6 +277,7 @@ def create_handoff(
                 blocker_items.append(f"{task['id']}: {b}")
     if not blocker_items:
         blocker_items.extend(_extract_session_bullets(prev_text, "Blockers"))
+    blocker_items = [i for i in blocker_items if i and i != "-"][-5:]
 
     next_items = list(next_actions or [])
     if not next_items and primary and primary.get("next_action"):
@@ -256,6 +286,7 @@ def create_handoff(
         next_items.extend(_extract_session_bullets(prev_text, "Next actions"))
     if not next_items:
         next_items.append("Run `/session-manager recover` at the start of the next session.")
+    next_items = [i for i in next_items if i and i != "-"][:3]
 
     read_first_items = list(read_first or [])
     if not read_first_items:
@@ -271,6 +302,7 @@ def create_handoff(
             path_part = dirty[3:].strip() if len(dirty) > 3 else dirty
             if path_part and f"`{path_part}`" not in read_first_items:
                 read_first_items.append(f"`{path_part}`")
+    read_first_items = [i for i in read_first_items if i and i != "-"][:8]
 
     def _fmt_bullets(items: list[str], fallback: str = "-") -> str:
         clean = [i for i in items if i and i != "-"]
@@ -288,7 +320,8 @@ def create_handoff(
 
     content = (
         "# Session Snapshot\n\n"
-        "> Keep this file concise. It is a handoff, not a project encyclopedia.\n\n"
+        "> Budget: <= 100 lines / 6 KB. Overwrite as a concise handoff baton pass — "
+        "no full logs, code dumps, or project encyclopedia.\n\n"
         f"- Updated: {stamp}\n"
         f"- Project: {paths.root.name}\n"
         f"- Branch: {branch}\n"
@@ -322,6 +355,12 @@ def create_handoff(
     if not verified:
         raise IOError("Failed to verify persisted SESSION.md snapshot")
 
+    sess_lines = len(saved_text.splitlines())
+    sess_bytes = len(saved_text.encode("utf-8"))
+    max_lines = int(paths.config.get("max_session_lines", 100))
+    max_bytes = int(paths.config.get("max_session_bytes", 6144))
+    over_budget = sess_lines > max_lines or sess_bytes > max_bytes
+
     record_session_event(
         paths,
         branch=branch,
@@ -335,5 +374,9 @@ def create_handoff(
         "branch": branch,
         "active_task": task_id_val,
         "files_changed": len(changed_files),
+        "lines": sess_lines,
+        "bytes": sess_bytes,
+        "est_tokens": max(1, sess_bytes // 4) if sess_bytes else 0,
+        "over_budget": over_budget,
         "verified": verified,
     }

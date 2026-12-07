@@ -18,6 +18,7 @@ from typing import Any
 
 from sm_core import (
     SkillPaths,
+    evaluate_context_budgets,
     git_snapshot,
     now_iso,
     read_template,
@@ -27,7 +28,13 @@ from sm_core import (
 )
 from sm_db import inspect_db_drift, sync_index
 from sm_decisions import VALID_DECISION_STATUSES, find_conflicting_decisions, parse_decisions
-from sm_tasks import VALID_TASK_STATUSES, parse_tasks, strip_html_comments
+from sm_tasks import (
+    VALID_TASK_STATUSES,
+    archive_excess_completed_tasks,
+    parse_tasks,
+    strip_html_comments,
+    trim_bloated_task_entries,
+)
 
 _SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("OpenAI/API-style sk token", re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b")),
@@ -107,6 +114,12 @@ def run_audit(paths: SkillPaths, fix: bool = False) -> dict[str, Any]:
         ]:
             if write_missing(target, read_template(tpl)):
                 applied_fixes.append(f"Created missing {relpath(target, paths.root)}")
+        arch_fix = archive_excess_completed_tasks(paths)
+        if arch_fix["archived_ids"]:
+            arch_rel = relpath(arch_fix["archive_file"], paths.root) if arch_fix["archive_file"] else ".session-manager/archive/"
+            applied_fixes.append(
+                f"Archived {len(arch_fix['archived_ids'])} excess completed/cancelled task(s) to {arch_rel}"
+            )
 
     findings: list[dict[str, Any]] = []
 
@@ -158,6 +171,35 @@ def run_audit(paths: SkillPaths, fix: bool = False) -> dict[str, Any]:
         if task["status"] in ("in_progress", "blocked") and not task.get("next_action"):
             findings.append(_finding("WARNING", "MISSING_NEXT_ACTION", f"{tid} has no Next action"))
 
+    # 2b. Task bloat checks
+    max_prog = max(1, int(paths.config.get("max_task_progress_items", 5)))
+    max_evid = max(1, int(paths.config.get("max_task_evidence_items", 5)))
+    max_closed = (
+        0
+        if paths.config.get("archive_completed", False)
+        else max(0, int(paths.config.get("max_completed_tasks", 5)))
+    )
+    closed_tasks = [t for t in tasks if t["status"] in ("completed", "cancelled")]
+    if len(closed_tasks) > max_closed:
+        findings.append(
+            _finding(
+                "WARNING",
+                "EXCESS_COMPLETED_TASKS",
+                f"TASKS.md has {len(closed_tasks)} closed task(s) (limit: {max_closed}); run `compact` or `audit --fix` to archive older ones",
+                fixable=True,
+            )
+        )
+    for task in tasks:
+        if len(task.get("progress", [])) > max_prog or len(task.get("evidence", [])) > max_evid:
+            findings.append(
+                _finding(
+                    "WARNING",
+                    "BLOATED_TASK_ENTRY",
+                    f"{task['id']} exceeds per-task bullet cap ({len(task.get('progress', []))} progress / {len(task.get('evidence', []))} evidence; limits: {max_prog}/{max_evid})",
+                    fixable=True,
+                )
+            )
+
     # 3. Decision integrity & conflicts
     decisions = parse_decisions(paths)
     for dec in decisions:
@@ -201,21 +243,34 @@ def run_audit(paths: SkillPaths, fix: bool = False) -> dict[str, Any]:
                     )
                 )
 
-    # 4. Snapshot size, broken links, stale/contradictory facts
-    max_lines = int(paths.config.get("max_session_lines", 150))
-    max_bytes = int(paths.config.get("max_session_bytes", 12288))
+    # 4. Context size budgets, broken links, stale/contradictory facts
+    budget = evaluate_context_budgets(paths)
+    _role_code = {
+        "session": "OVERSIZED_SESSION",
+        "context": "OVERSIZED_CONTEXT",
+        "tasks": "OVERSIZED_TASKS",
+        "adr": "OVERSIZED_ADR",
+    }
+    for item in budget["over_budget_files"]:
+        code = _role_code.get(item["role"], "OVERSIZED_CONTEXT")
+        findings.append(
+            _finding(
+                "WARNING",
+                code,
+                f"{item['path']} is oversized ({item['lines']} lines, {item['bytes']} bytes; limits: {item['max_lines']} lines / {item['max_bytes']} bytes)",
+            )
+        )
+    if budget["recovery_over_budget"]:
+        findings.append(
+            _finding(
+                "WARNING",
+                "RECOVERY_BUDGET_EXCEEDED",
+                f"Combined recovery files total ~{budget['recovery_est_tokens']} tokens (limit: {budget['max_recovery_tokens']}); distill or run `compact`",
+            )
+        )
+
     if paths.session_file.exists():
         sess_text = paths.session_file.read_text(encoding="utf-8")
-        line_count = len(sess_text.splitlines())
-        byte_count = len(sess_text.encode("utf-8"))
-        if line_count > max_lines or byte_count > max_bytes:
-            findings.append(
-                _finding(
-                    "WARNING",
-                    "OVERSIZED_SESSION",
-                    f"SESSION.md is oversized ({line_count} lines, {byte_count} bytes; limits: {max_lines} lines / {max_bytes} bytes)",
-                )
-            )
         findings.extend(_check_markdown_links(paths, paths.session_file))
 
         # Contradiction checks against Git & TASKS.md
@@ -320,6 +375,62 @@ def run_audit(paths: SkillPaths, fix: bool = False) -> dict[str, Any]:
         "blocking_count": len(blocking),
         "info_count": sum(1 for f in findings if f["severity"] == "INFO"),
         "applied_fixes": applied_fixes,
+        "context_budget": budget,
+    }
+
+
+def _distillation_guidance(role: str) -> str:
+    guidance = {
+        "context": "Distill PROJECT_CONTEXT.md to essential architecture, stack, commands, and invariants; move deep specs to .session-manager/notes/.",
+        "session": "Overwrite SESSION.md via `handoff` keeping only current task, modified paths, latest verification, blockers, and next 1-3 actions.",
+        "tasks": "Archive closed tasks and condense active task descriptions/criteria to essential bullets.",
+        "adr": "Condense ADR to concise Context, Decision, Alternatives, and Consequences; move raw logs/benchmarks to .session-manager/notes/.",
+    }
+    return guidance.get(role, "Distill file to essential facts and move deep details to .session-manager/notes/.")
+
+
+def run_compact(paths: SkillPaths, dry_run: bool = False) -> dict[str, Any]:
+    """Losslessly archive excess closed tasks, trim bloated task bullets, and report oversized files."""
+    before = evaluate_context_budgets(paths)
+    arch = archive_excess_completed_tasks(paths, dry_run=dry_run)
+    trimmed = trim_bloated_task_entries(paths, dry_run=dry_run)
+
+    if not dry_run and (arch["archived_ids"] or trimmed) and paths.database_file.exists():
+        sync_index(paths, parse_tasks(paths), parse_decisions(paths))
+
+    after = before if dry_run else evaluate_context_budgets(paths)
+    manual_distillation: list[dict[str, Any]] = []
+    for item in after["over_budget_files"]:
+        manual_distillation.append(
+            {
+                "path": item["path"],
+                "role": item["role"],
+                "lines": item["lines"],
+                "max_lines": item["max_lines"],
+                "bytes": item["bytes"],
+                "max_bytes": item["max_bytes"],
+                "guidance": _distillation_guidance(item["role"]),
+            }
+        )
+    if after["recovery_over_budget"]:
+        manual_distillation.append(
+            {
+                "path": "recovery-bundle (PROJECT_CONTEXT.md + SESSION.md + TASKS.md)",
+                "role": "recovery",
+                "est_tokens": after["recovery_est_tokens"],
+                "max_recovery_tokens": after["max_recovery_tokens"],
+                "guidance": "Condense oversized recovery files and offload detailed technical notes to .session-manager/notes/.",
+            }
+        )
+
+    return {
+        "dry_run": dry_run,
+        "before": before,
+        "after": after,
+        "archived_tasks": arch["archived_ids"],
+        "archive_file": relpath(arch["archive_file"], paths.root) if arch["archive_file"] else None,
+        "trimmed_tasks": trimmed,
+        "manual_distillation_needed": manual_distillation,
     }
 
 
@@ -360,30 +471,7 @@ def _scan_workspace_bloat(paths: SkillPaths) -> dict[str, Any]:
 
 
 def _measure_context_overhead(paths: SkillPaths) -> dict[str, Any]:
-    files: list[dict[str, Any]] = []
-    total_bytes = 0
-    candidates = [paths.project_context, paths.session_file, paths.tasks_file]
-    if paths.decisions_dir.exists():
-        candidates.extend(sorted(paths.decisions_dir.glob("*.md")))
-    for p in candidates:
-        if not p.exists():
-            continue
-        text = p.read_text(encoding="utf-8")
-        b = len(text.encode("utf-8"))
-        total_bytes += b
-        files.append(
-            {
-                "path": relpath(p, paths.root),
-                "lines": len(text.splitlines()),
-                "bytes": b,
-                "est_tokens": max(1, b // 4),
-            }
-        )
-    return {
-        "files": files,
-        "total_bytes": total_bytes,
-        "est_tokens": total_bytes // 4 if total_bytes else 0,
-    }
+    return evaluate_context_budgets(paths)
 
 
 def _benchmark_command(root: Path, command: str, runs: int = 1) -> dict[str, Any]:
@@ -509,7 +597,22 @@ def run_optimize(
                 "recommendation": "Run `init` and populate PROJECT_CONTEXT.md with verified stack and map.",
             }
         )
-    if context_metrics["est_tokens"] > 6000:
+    if context_metrics["recovery_over_budget"]:
+        findings.append(
+            {
+                "category": "context/token overhead",
+                "source": "agent-context",
+                "impact": "high",
+                "confidence": "high",
+                "effort": "low",
+                "evidence": (
+                    f"Recovery artifacts total ~{context_metrics['recovery_est_tokens']} tokens "
+                    f"(limit: {context_metrics['max_recovery_tokens']})."
+                ),
+                "recommendation": "Run `compact`, distill oversized context files, and offload deep notes to .session-manager/notes/.",
+            }
+        )
+    for f in context_metrics["over_budget_files"]:
         findings.append(
             {
                 "category": "context/token overhead",
@@ -517,23 +620,13 @@ def run_optimize(
                 "impact": "medium",
                 "confidence": "high",
                 "effort": "low",
-                "evidence": f"Context artifacts total {context_metrics['total_bytes']} bytes (~{context_metrics['est_tokens']} tokens).",
-                "recommendation": "Trim SESSION.md and enable archive_completed in config.json.",
+                "evidence": (
+                    f"{f['path']} is over budget ({f['lines']} lines, {f['bytes']} bytes; "
+                    f"limits: {f['max_lines']} lines / {f['max_bytes']} bytes)."
+                ),
+                "recommendation": _distillation_guidance(f["role"]),
             }
         )
-    for f in context_metrics["files"]:
-        if f["path"].endswith("SESSION.md") and f["lines"] > int(paths.config.get("max_session_lines", 150)):
-            findings.append(
-                {
-                    "category": "context/token overhead",
-                    "source": "agent-context",
-                    "impact": "medium",
-                    "confidence": "high",
-                    "effort": "low",
-                    "evidence": f"{f['path']} has {f['lines']} lines.",
-                    "recommendation": "Keep SESSION.md concise (<150 lines) and move durable facts to PROJECT_CONTEXT.md.",
-                }
-            )
 
     # Workspace / I/O bloat diagnostics
     if workspace_metrics["heavy_dirs"]:

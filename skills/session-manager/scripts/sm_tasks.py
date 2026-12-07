@@ -152,6 +152,10 @@ def next_task_id(paths: SkillPaths) -> str:
     prefix = str(paths.config.get("task_id_prefix", "SM")).strip().upper() or "SM"
     day = today_compact(str(paths.config.get("timezone", "UTC")))
     existing = [t["id"] for t in parse_tasks(paths) if t["id"].startswith(f"{prefix}-{day}-")]
+    archive_file = paths.archive_dir / f"TASKS-{day[:6]}.md"
+    if archive_file.exists():
+        archive_text = archive_file.read_text(encoding="utf-8")
+        existing.extend(re.findall(rf"^### ({re.escape(prefix)}-{day}-\d+) — ", archive_text, flags=re.M))
     nums = [int(x.rsplit("-", 1)[-1]) for x in existing if x.rsplit("-", 1)[-1].isdigit()]
     return f"{prefix}-{day}-{max(nums, default=0) + 1:03d}"
 
@@ -194,19 +198,94 @@ def _save_task_update(paths: SkillPaths, task: dict[str, Any], target_section: s
     paths.tasks_file.write_text(updated, encoding="utf-8")
 
 
-def _archive_task_if_configured(paths: SkillPaths, task: dict[str, Any]) -> Path | None:
-    if not paths.config.get("archive_completed", False):
-        return None
+def _append_archived_task(paths: SkillPaths, task: dict[str, Any]) -> Path:
     paths.archive_dir.mkdir(parents=True, exist_ok=True)
     stamp = today_compact(str(paths.config.get("timezone", "UTC")))[:6]
     archive_file = paths.archive_dir / f"TASKS-{stamp}.md"
     if not archive_file.exists():
         archive_file.write_text(f"# Archived Tasks ({stamp})\n\n", encoding="utf-8")
     existing = archive_file.read_text(encoding="utf-8")
-    archive_file.write_text(existing.rstrip("\n") + "\n\n" + format_task_block(task), encoding="utf-8")
+    marker = f"### {task['id']} — "
+    if marker not in existing:
+        archive_file.write_text(existing.rstrip("\n") + "\n\n" + format_task_block(task), encoding="utf-8")
+    return archive_file
+
+
+def _archive_task_if_configured(paths: SkillPaths, task: dict[str, Any]) -> Path | None:
+    if not paths.config.get("archive_completed", False):
+        return None
+    archive_file = _append_archived_task(paths, task)
     text, _ = _remove_task_block(paths.tasks_file.read_text(encoding="utf-8"), task["id"])
     paths.tasks_file.write_text(text, encoding="utf-8")
     return archive_file
+
+
+def archive_excess_completed_tasks(paths: SkillPaths, dry_run: bool = False) -> dict[str, Any]:
+    """Archive older closed tasks when completed/cancelled count exceeds configured limit."""
+    if not paths.tasks_file.exists():
+        return {"archived_ids": [], "archive_file": None, "kept_closed": 0}
+    tasks = parse_tasks(paths)
+    closed = [t for t in tasks if t["status"] in ("completed", "cancelled")]
+    keep_limit = (
+        0
+        if paths.config.get("archive_completed", False)
+        else max(0, int(paths.config.get("max_completed_tasks", 5)))
+    )
+    closed_sorted = sorted(
+        closed,
+        key=lambda t: (t.get("updated") or "", t.get("created") or "", t["id"]),
+        reverse=True,
+    )
+    excess = closed_sorted[keep_limit:]
+    if dry_run or not excess:
+        return {
+            "archived_ids": [t["id"] for t in excess],
+            "archive_file": None,
+            "kept_closed": min(len(closed_sorted), keep_limit),
+        }
+
+    text = paths.tasks_file.read_text(encoding="utf-8")
+    archive_file: Path | None = None
+    archived_ids: list[str] = []
+    for task in excess:
+        archive_file = _append_archived_task(paths, task)
+        text, removed = _remove_task_block(text, task["id"])
+        if removed:
+            archived_ids.append(task["id"])
+    paths.tasks_file.write_text(text, encoding="utf-8")
+    return {
+        "archived_ids": archived_ids,
+        "archive_file": archive_file,
+        "kept_closed": min(len(closed_sorted), keep_limit),
+    }
+
+
+def trim_bloated_task_entries(paths: SkillPaths, dry_run: bool = False) -> list[dict[str, Any]]:
+    """Trim task progress/evidence lists exceeding configured rolling caps."""
+    if not paths.tasks_file.exists():
+        return []
+    max_prog = max(1, int(paths.config.get("max_task_progress_items", 5)))
+    max_evid = max(1, int(paths.config.get("max_task_evidence_items", 5)))
+    trimmed: list[dict[str, Any]] = []
+    for task in parse_tasks(paths):
+        prog_over = max(0, len(task.get("progress", [])) - max_prog)
+        evid_over = max(0, len(task.get("evidence", [])) - max_evid)
+        if not prog_over and not evid_over:
+            continue
+        trimmed.append(
+            {
+                "id": task["id"],
+                "progress_trimmed": prog_over,
+                "evidence_trimmed": evid_over,
+            }
+        )
+        if not dry_run:
+            if prog_over:
+                task["progress"] = task["progress"][-max_prog:]
+            if evid_over:
+                task["evidence"] = task["evidence"][-max_evid:]
+            _save_task_update(paths, task, target_section=task.get("section"))
+    return trimmed
 
 
 def start_task(
@@ -292,10 +371,14 @@ def update_task(
         if status not in VALID_TASK_STATUSES:
             raise ValueError(f"Invalid status '{status}'. Expected one of: {', '.join(VALID_TASK_STATUSES)}")
         task["status"] = status
+    max_prog = max(1, int(paths.config.get("max_task_progress_items", 5)))
+    max_evid = max(1, int(paths.config.get("max_task_evidence_items", 5)))
     if progress:
         task["progress"].append(progress.strip())
+        task["progress"] = task["progress"][-max_prog:]
     if evidence:
         task["evidence"].append(evidence.strip())
+        task["evidence"] = task["evidence"][-max_evid:]
     if clear_blockers:
         task["blockers"] = []
     if blocker:
@@ -342,14 +425,18 @@ def complete_task(
     if unchecked and not force:
         return task, unchecked, None
 
+    max_evid = max(1, int(paths.config.get("max_task_evidence_items", 5)))
     if evidence:
         task["evidence"].append(evidence.strip())
+        task["evidence"] = task["evidence"][-max_evid:]
     task["status"] = "completed"
     task["blockers"] = []
     task["next_action"] = "Completed"
     task["updated"] = now_iso(str(paths.config.get("timezone", "UTC")))
     _save_task_update(paths, task, target_section="Completed")
     archived = _archive_task_if_configured(paths, task)
+    if archived is None:
+        archive_excess_completed_tasks(paths)
     return task, [], archived
 
 
@@ -360,11 +447,15 @@ def cancel_task(
     task = find_task(paths, task_id)
     if not task:
         raise KeyError(f"Task '{task_id}' not found")
+    max_prog = max(1, int(paths.config.get("max_task_progress_items", 5)))
     task["status"] = "cancelled"
     if reason:
         task["progress"].append(f"Cancelled: {reason.strip()}")
+        task["progress"] = task["progress"][-max_prog:]
     task["next_action"] = "Cancelled"
     task["updated"] = now_iso(str(paths.config.get("timezone", "UTC")))
     _save_task_update(paths, task, target_section="Completed")
     archived = _archive_task_if_configured(paths, task)
+    if archived is None:
+        archive_excess_completed_tasks(paths)
     return task, archived
