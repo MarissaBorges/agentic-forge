@@ -157,6 +157,7 @@ agentic-forge/
 ├── .gitignore
 ├── LICENSE
 ├── README.md
+├── sync_skills.sh               # Sincroniza skills via symlink (Antigravity, Codex, Claude Code)
 └── skills/
     ├── session-manager/
     │   ├── SKILL.md             # Contrato de instruções, roteador e módulos
@@ -204,6 +205,35 @@ mkdir -p ~/.gemini/skills
 cp -r skills/showcase-engineer ~/.gemini/skills/
 cp -r skills/session-manager ~/.gemini/skills/
 ```
+
+### Opção 3: Sincronização Automática via Symlink (`sync_skills.sh`)
+O script [`sync_skills.sh`](./sync_skills.sh) cria links simbólicos individuais de cada skill em `./skills` para os diretórios globais dos agentes suportados:
+- **Antigravity / Gemini:** `~/.gemini/config/skills`
+- **Codex:** `~/.codex/skills`
+- **Claude Code:** `~/.claude/skills`
+
+```bash
+# Dar permissão de execução (primeira vez)
+chmod +x sync_skills.sh
+
+# Sincronizar ./skills do diretório atual (faz backup .bak de pastas reais existentes)
+./sync_skills.sh
+
+# Atualizar o repositório com git pull antes de criar os links
+./sync_skills.sh -p
+
+# Remover pastas antigas no destino sem criar backup (.bak)
+./sync_skills.sh -f
+
+# Informar um caminho customizado para a pasta de skills
+./sync_skills.sh /caminho/para/agentic-forge/skills
+```
+
+| Opção | Descrição |
+|---|---|
+| `-p`, `--pull` | Executa `git pull` no repositório antes de criar os links simbólicos. |
+| `-f`, `--force` | Remove pastas antigas no destino sem criar backup (`.bak.<timestamp>`). |
+| `-h`, `--help` | Exibe a ajuda de uso do script. |
 
 O agente identificará as habilidades automaticamente através do arquivo `SKILL.md` e as ativará sob demanda conforme a tarefa solicitada (como criação/revisão de showcases ou gestão de sessão, tarefas, decisões e handoffs).
 

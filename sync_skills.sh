@@ -5,6 +5,7 @@ set -euo pipefail
 TARGETS=(
   "$HOME/.gemini/config/skills"
   "$HOME/.codex/skills"
+  "$HOME/.claude/skills"
 )
 
 # Valores padrão
