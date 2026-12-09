@@ -8,7 +8,7 @@
   "timezone": "UTC",
   "task_id_prefix": "SM",
   "sqlite_gitignored_by_default": true,
-  "max_session_lines": 100,
+  "max_session_lines": 60,
   "max_session_bytes": 6144,
   "max_context_lines": 180,
   "max_context_bytes": 10240,
@@ -16,10 +16,13 @@
   "max_tasks_bytes": 10240,
   "max_adr_lines": 120,
   "max_adr_bytes": 8192,
-  "max_recovery_tokens": 4500,
+  "max_recovery_tokens": 2500,
   "max_completed_tasks": 5,
   "max_task_progress_items": 5,
   "max_task_evidence_items": 5,
-  "max_full_read_lines": 300,
-  "archive_completed": false
+  "max_full_read_lines": 150,
+  "archive_completed": false,
+  "repomap_enabled": true,
+  "repomap_max_file_kb": 512,
+  "repomap_exclude": []
 }

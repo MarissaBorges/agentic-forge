@@ -584,7 +584,7 @@ class FullModulesIntegrationTests(unittest.TestCase):
         batches_res = _run_cli(self.root, "task", "batches", "--json")
         self.assertEqual(batches_res.returncode, 0, batches_res.stderr)
         report = json.loads(batches_res.stdout)
-        self.assertEqual(report["max_full_read_lines"], 300)
+        self.assertEqual(report["max_full_read_lines"], 150)
         self.assertEqual(len(report["batches"]), 2)
 
         b1 = report["batches"][0]
@@ -604,7 +604,7 @@ class FullModulesIntegrationTests(unittest.TestCase):
         self.assertEqual([t["id"] for t in report["unmapped_tasks"]], [t5["id"]])
 
         # SQLite v3 should store and filter target_files.
-        self.assertEqual(get_schema_version(self.root / ".session-manager" / "index.sqlite"), 3)
+        self.assertEqual(get_schema_version(self.root / ".session-manager" / "index.sqlite"), 4)
         q = json.loads(
             _run_cli(self.root, "index", "query", "--table", "tasks", "--text", "llm.py", "--json").stdout
         )
@@ -614,6 +614,29 @@ class FullModulesIntegrationTests(unittest.TestCase):
         routed = route_request("/session-manager task batches")
         self.assertEqual(routed["module"], "task")
         self.assertEqual(routed["action"], "batches")
+
+    def test_repomap_symbols_and_incremental(self) -> None:
+        _run_cli(self.root, "init")
+        (self.root / "mod.py").write_text(
+            "import json\n\ndef alpha():\n    return 1\n\nclass Beta:\n    def run(self):\n        pass\n",
+            encoding="utf-8",
+        )
+        (self.root / "ui.tsx").write_text(
+            "import React from 'react';\nexport const BlurSlider = () => {\n  requestAnimationFrame(() => {});\n  return null;\n};\n",
+            encoding="utf-8",
+        )
+        first = _run_cli(self.root, "index", "rebuild", "--json")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertGreaterEqual(json.loads(first.stdout)["repomap"]["updated"], 2)
+        q = json.loads(_run_cli(self.root, "index", "query", "--table", "map", "--text", "Blur", "--json").stdout)
+        hit = next(r for r in q["rows"] if r["name"] == "BlurSlider")
+        self.assertEqual((hit["path"], hit["start"], hit["end"]), ("ui.tsx", 2, 5))
+        q2 = json.loads(_run_cli(self.root, "index", "query", "--table", "map", "--text", "Beta.run", "--json").stdout)
+        self.assertEqual((q2["rows"][0]["start"], q2["rows"][0]["end"]), (7, 8))
+        q3 = json.loads(_run_cli(self.root, "index", "query", "--table", "map", "--text", "requestAnimationFrame", "--json").stdout)
+        self.assertEqual(q3["rows"][0]["path"], "ui.tsx")
+        again = json.loads(_run_cli(self.root, "index", "rebuild", "--json").stdout)
+        self.assertEqual(again["repomap"]["updated"], 0)
 
 
 if __name__ == "__main__":

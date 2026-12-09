@@ -27,7 +27,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "timezone": "UTC",
     "task_id_prefix": "SM",
     "sqlite_gitignored_by_default": True,
-    "max_session_lines": 100,
+    "max_session_lines": 60,
     "max_session_bytes": 6144,
     "max_context_lines": 180,
     "max_context_bytes": 10240,
@@ -35,12 +35,15 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "max_tasks_bytes": 10240,
     "max_adr_lines": 120,
     "max_adr_bytes": 8192,
-    "max_recovery_tokens": 4500,
+    "max_recovery_tokens": 2500,
     "max_completed_tasks": 5,
     "max_task_progress_items": 5,
     "max_task_evidence_items": 5,
-    "max_full_read_lines": 300,
+    "max_full_read_lines": 150,
     "archive_completed": False,
+    "repomap_enabled": True,
+    "repomap_max_file_kb": 512,
+    "repomap_exclude": [],
 }
 
 WORKSPACE_MARKERS = (
@@ -323,7 +326,7 @@ def evaluate_context_budgets(paths: SkillPaths) -> dict[str, Any]:
             }
         )
 
-    max_recovery_tokens = int(cfg.get("max_recovery_tokens", 4500))
+    max_recovery_tokens = int(cfg.get("max_recovery_tokens", 2500))
     recovery_est_tokens = recovery_bytes // 4 if recovery_bytes else 0
     over_budget_files = [f for f in files if f["over_budget"]]
     return {

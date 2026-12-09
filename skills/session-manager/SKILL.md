@@ -56,6 +56,17 @@ or repository state: inspect them.
 5. **Split large tasks:** If a request involves **more than 3 files or multiple
    modules**, stop after mapping the affected files and ask the user for
    confirmation before analyzing the code in depth.
+6. **Exploration gate:** if a grep/search returns **more than 5 files**, stop,
+   list only the paths, and ask for confirmation before opening any.
+7. **Chat ceiling:** `optimize` and diagnostic reports `<= 10` lines total
+   (`<= 3` per finding); no full code blocks during analysis.
+8. **Query the repo map first:** before searching code, run
+   `python -B scripts/session_manager.py index query --table map --text "<term>"`
+   (returns `path:start-end symbol (kind)`; ~50 tokens) and read only that line
+   range. Fall back to grep only when the map has no hit.
+9. **Cheap session loop:** after a diagnosis or ~10 messages, run `handoff`,
+   suggest `/clear`, then resume with `recover`. Use `optimize "<symptom>"` +
+   `task start --file` + `task batches` instead of free-form exploration.
 
 ## Command interface
 
@@ -148,7 +159,7 @@ Overwrite `.session-manager/SESSION.md` (do not append session history) with:
 - next 1–3 concrete actions;
 - files that the next agent should read first (max 8 paths).
 
-Keep it concise (`<= 100` lines / `<= 6 KB`) and actionable. Do not duplicate
+Keep it concise (`<= 60` lines / `<= 6 KB`) and actionable. Do not duplicate
 `PROJECT_CONTEXT.md` or full task records.
 
 #### Long-conversation / New-chat handoff
@@ -214,10 +225,10 @@ Enforce these defaults (configured in `.session-manager/config.json`):
 | Artifact | Default Budget | Essential Content Only |
 |---|---|---|
 | `PROJECT_CONTEXT.md` | `<= 180` lines / `<= 10 KB` | Stable stack, architecture, repo map, commands, constraints, 1-line ADR links |
-| `.session-manager/SESSION.md` | `<= 100` lines / `<= 6 KB` | Baton-pass state: active task, changed paths, latest checks, blockers, next 1–3 actions |
+| `.session-manager/SESSION.md` | `<= 60` lines / `<= 6 KB` | Baton-pass state: active task, changed paths, latest checks, blockers, next 1–3 actions |
 | `.session-manager/TASKS.md` | `<= 180` lines / `<= 10 KB` | Active/backlog tasks + at most 5 recent closed tasks; max 5 progress & 5 evidence bullets/task |
 | `.session-manager/decisions/*.md` | `<= 120` lines / `<= 8 KB` | Concise Context, Decision, Alternatives, Consequences |
-| Combined recovery read | `<= 4500` est. tokens | `PROJECT_CONTEXT.md` + `SESSION.md` + `TASKS.md` combined |
+| Combined recovery read | `<= 2500` est. tokens | `PROJECT_CONTEXT.md` + `SESSION.md` + `TASKS.md` combined |
 
 Anti-bloat rules (mandatory for all writes to context files):
 1. **Never paste raw bulk data:** no source code blocks, full command/test stdout,
@@ -235,6 +246,16 @@ Anti-bloat rules (mandatory for all writes to context files):
    oversized file or exceeded recovery budget, run `compact` (which losslessly
    archives excess closed tasks and trims old task bullets) and semantically
    distill any remaining oversized Markdown file before finishing.
+
+#### Repo map (deterministic, zero-LLM)
+
+`index rebuild [--full]` and `recover` incrementally refresh SQLite tables
+`files` (path, lines), `symbols` (name, kind, start-end lines) and `keywords`
+(imports, hooks, notable APIs, CSS classes) using `ast` (Python) and regex
+(JS/TS/JSX/TSX/CSS); only files with changed size/mtime are re-parsed. No
+AI-written descriptions are stored. Optional hook: run `index rebuild` in
+`post-commit`. Config: `repomap_enabled`, `repomap_max_file_kb`,
+`repomap_exclude`.
 
 #### End-of-phase / Large-batch compaction
 
@@ -290,7 +311,7 @@ AGENTS.md                       # existing project instructions; do not replace
   config.json
   SESSION.md
   TASKS.md
-  index.sqlite                  # generated/rebuildable; may be gitignored
+  index.sqlite                  # generated/rebuildable (tasks, decisions, repo map); may be gitignored
   decisions/
   notes/
   archive/
