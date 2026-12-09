@@ -9,7 +9,7 @@ from typing import Any
 
 from sm_core import SkillPaths, now_iso, relpath
 
-LATEST_SCHEMA_VERSION = 3
+LATEST_SCHEMA_VERSION = 4
 
 
 def _table_columns(conn: sqlite3.Connection, table: str) -> set[str]:
@@ -85,10 +85,39 @@ def _apply_v3(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE tasks ADD COLUMN target_files TEXT DEFAULT ''")
 
 
+def _apply_v4(conn: sqlite3.Connection) -> None:
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS files (
+          path TEXT PRIMARY KEY,
+          lang TEXT NOT NULL DEFAULT '',
+          line_count INTEGER NOT NULL DEFAULT 0,
+          size INTEGER NOT NULL DEFAULT 0,
+          mtime_ns INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS symbols (
+          path TEXT NOT NULL,
+          name TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          start_line INTEGER NOT NULL,
+          end_line INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_symbols_name ON symbols(name);
+        CREATE INDEX IF NOT EXISTS idx_symbols_path ON symbols(path);
+        CREATE TABLE IF NOT EXISTS keywords (
+          path TEXT NOT NULL,
+          keyword TEXT NOT NULL,
+          PRIMARY KEY (path, keyword)
+        );
+        """
+    )
+
+
 MIGRATIONS: list[tuple[int, str, Any]] = [
     (1, "Initial tasks and decisions tables", _apply_v1),
     (2, "Extended task/decision metadata, links, and sessions log", _apply_v2),
     (3, "Add target_files column to tasks", _apply_v3),
+    (4, "Repo map: files, symbols, keywords", _apply_v4),
 ]
 
 

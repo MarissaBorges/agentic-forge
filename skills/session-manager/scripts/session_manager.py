@@ -35,6 +35,7 @@ from sm_decisions import (  # noqa: E402
 )
 from sm_recovery_handoff import build_recovery_report, create_handoff  # noqa: E402
 from sm_router import route_request  # noqa: E402
+from sm_repomap import query_repomap, refresh_repomap  # noqa: E402
 from sm_tasks import (  # noqa: E402
     VALID_TASK_STATUSES,
     cancel_task,
@@ -346,6 +347,8 @@ def status(workspace: str | None = None, as_json: bool = False) -> int:
 
 def recover_cmd(workspace: str | None = None, as_json: bool = False) -> int:
     paths = _active_paths(workspace)
+    if paths.database_file.exists():
+        _refresh_repomap(paths)  # incremental, mtime/size based, 0 tokens
     report = build_recovery_report(paths)
     lines = [f"Workspace: {report['workspace']}"]
     lines.append("Confirmed facts:")
@@ -406,20 +409,32 @@ def handoff(
     return 0
 
 
-def index_rebuild(workspace: str | None = None, as_json: bool = False) -> int:
+def _refresh_repomap(paths, full: bool = False) -> dict | None:
+    if not paths.config.get("repomap_enabled", True):
+        return None
+    try:
+        return refresh_repomap(paths, full=full)
+    except Exception:  # map is a best-effort cache; never block core flows
+        return None
+
+
+def index_rebuild(workspace: str | None = None, as_json: bool = False, full: bool = False) -> int:
     paths = _active_paths(workspace)
     paths.state_dir.mkdir(parents=True, exist_ok=True)
     tasks = parse_tasks(paths)
     decisions = parse_decisions(paths)
     version = sync_index(paths, tasks, decisions)
+    rm = _refresh_repomap(paths, full=full)
     _emit(
         {
             "database": relpath(paths.database_file, paths.root),
             "schema_version": version,
             "tasks_indexed": len(tasks),
             "decisions_indexed": len(decisions),
+            "repomap": rm,
         },
-        f"SQLite index rebuilt (schema v{version}): {relpath(paths.database_file, paths.root)}",
+        f"SQLite index rebuilt (schema v{version}): {relpath(paths.database_file, paths.root)}"
+        + (f" | repomap: {rm['updated']} updated, {rm['removed']} removed, {rm['symbols']} symbols" if rm else ""),
         as_json=as_json,
     )
     return 0
@@ -431,11 +446,22 @@ def index_query_cmd(
     text: str | None = None,
     workspace: str | None = None,
     as_json: bool = False,
+    limit: int = 15,
 ) -> int:
     paths = _active_paths(workspace)
     if not paths.database_file.exists():
         print("SQLite index not found. Run `index rebuild` first.", file=sys.stderr)
         return 2
+    if table == "map":
+        hits = query_repomap(paths.database_file, text or "", limit=limit)
+        if as_json:
+            _emit({"table": "map", "rows": hits}, "", as_json=True)
+        elif not hits:
+            print("No matches in repo map (run `index rebuild`).")
+        else:
+            for h in hits:
+                print(f"{h['path']}:{h['start']}-{h['end']} {h['name']} ({h['kind']})")
+        return 0
     rows = (
         query_tasks(paths.database_file, status=status_filter, text=text)
         if table == "tasks"
@@ -817,9 +843,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     index_p = sub.add_parser("index")
     index_sub = index_p.add_subparsers(dest="index_command", required=True)
-    index_sub.add_parser("rebuild", parents=[common])
+    i_rb = index_sub.add_parser("rebuild", parents=[common])
+    i_rb.add_argument("--full", action="store_true", help="Re-parse every file in the repo map")
     i_q = index_sub.add_parser("query", parents=[common])
-    i_q.add_argument("--table", default="tasks", choices=("tasks", "decisions"))
+    i_q.add_argument("--table", default="tasks", choices=("tasks", "decisions", "map"))
+    i_q.add_argument("--limit", type=int, default=15)
     i_q.add_argument("--status")
     i_q.add_argument("--text")
 
@@ -960,7 +988,7 @@ def main(argv: list[str] | None = None) -> int:
             )
     if args.command == "index":
         if args.index_command == "rebuild":
-            return index_rebuild(workspace=ws, as_json=as_json)
+            return index_rebuild(workspace=ws, as_json=as_json, full=args.full)
         if args.index_command == "query":
             return index_query_cmd(
                 table=args.table,
@@ -968,6 +996,7 @@ def main(argv: list[str] | None = None) -> int:
                 text=args.text,
                 workspace=ws,
                 as_json=as_json,
+                limit=args.limit,
             )
     if args.command == "route":
         routed = route_request(" ".join(args.input))

@@ -16,7 +16,7 @@ required = [
     "scripts/session_manager.py", "scripts/sm_core.py", "scripts/sm_db.py",
     "scripts/sm_tasks.py", "scripts/sm_decisions.py",
     "scripts/sm_recovery_handoff.py", "scripts/sm_audit_optimize.py",
-    "scripts/sm_router.py",
+    "scripts/sm_router.py", "scripts/sm_repomap.py",
     "templates/PROJECT_CONTEXT.md", "templates/SESSION.md",
     "templates/TASKS.md", "templates/ADR.md", "templates/config.json",
 ]
