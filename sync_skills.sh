@@ -94,7 +94,15 @@ if [[ ${#SKILLS[@]} -eq 0 ]]; then
   exit 0
 fi
 
-# Cria os links simbólicos
+# Detecta se está rodando em ambiente Windows (Git Bash / MSYS2 / Cygwin)
+IS_WINDOWS=false
+case "$(uname -s 2>/dev/null || echo "")" in
+  MINGW*|MSYS*|CYGWIN*)
+    IS_WINDOWS=true
+    ;;
+esac
+
+# Cria os links simbólicos (ou Directory Junctions no Windows)
 for skill in "${SKILLS[@]}"; do
   # Ignora arquivos soltos se você quiser linkar apenas diretórios
   [[ ! -d "$skill" ]] && continue
@@ -104,7 +112,7 @@ for skill in "${SKILLS[@]}"; do
   for target in "${TARGETS[@]}"; do
     destino="$target/$nome"
 
-    # Se existir e NÃO for um link simbólico (ou seja, é uma pasta/arquivo real)
+    # Se existir e NÃO for um link simbólico/junction (ou seja, é uma pasta/arquivo real)
     if [[ -e "$destino" && ! -L "$destino" ]]; then
       if [[ "$BACKUP" == true ]]; then
         mv "$destino" "${destino}.bak.$(date +%Y%m%d%H%M%S)"
@@ -114,7 +122,14 @@ for skill in "${SKILLS[@]}"; do
       fi
     fi
 
-    ln -sfn "$skill" "$destino"
+    if [[ "$IS_WINDOWS" == true ]]; then
+      if [[ -L "$destino" ]]; then
+        cmd.exe //c rmdir "$(cygpath -w "$destino")" >/dev/null 2>&1 || rm -f "$destino"
+      fi
+      cmd.exe //c mklink //J "$(cygpath -w "$destino")" "$(cygpath -w "$skill")" >/dev/null
+    else
+      ln -sfn "$skill" "$destino"
+    fi
   done
 
   echo "✅ Skill linkada: $nome"

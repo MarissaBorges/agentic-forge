@@ -157,7 +157,8 @@ agentic-forge/
 ├── .gitignore
 ├── LICENSE
 ├── README.md
-├── sync_skills.sh               # Sincroniza skills via symlink (Antigravity, Codex, Claude Code)
+├── sync_skills.ps1              # Sincroniza skills no Windows via Directory Junction (PowerShell)
+├── sync_skills.sh               # Sincroniza skills via symlink/junction (Linux/macOS/Git Bash)
 └── skills/
     ├── session-manager/
     │   ├── SKILL.md             # Contrato de instruções, roteador e módulos
@@ -206,14 +207,17 @@ cp -r skills/showcase-engineer ~/.gemini/skills/
 cp -r skills/session-manager ~/.gemini/skills/
 ```
 
-### Opção 3: Sincronização Automática via Symlink (`sync_skills.sh`)
-O script [`sync_skills.sh`](./sync_skills.sh) cria links simbólicos individuais de cada skill em `./skills` para os diretórios globais dos agentes suportados:
-- **Antigravity / Gemini:** `~/.gemini/config/skills`
-- **Codex:** `~/.codex/skills`
-- **Claude Code:** `~/.claude/skills`
+### Opção 3: Sincronização Automática (`sync_skills.sh` / `sync_skills.ps1`)
+Os scripts [`sync_skills.sh`](./sync_skills.sh) (Linux/macOS/Git Bash) e [`sync_skills.ps1`](./sync_skills.ps1) (Windows PowerShell) criam links individuais de cada skill em `./skills` para os diretórios globais dos agentes suportados:
+- **Antigravity / Gemini:** `~/.gemini/config/skills` (`%USERPROFILE%\.gemini\config\skills`)
+- **Codex:** `~/.codex/skills` (`%USERPROFILE%\.codex\skills`)
+- **Claude Code:** `~/.claude/skills` (`%USERPROFILE%\.claude\skills`)
 
+> No Windows, ambos os scripts utilizam **Directory Junctions** (`New-Item -ItemType Junction` no PowerShell e `mklink /J` no Git Bash/MSYS2), funcionando **sem privilégios de Administrador**.
+
+#### Linux / macOS / Windows (Git Bash)
 ```bash
-# Dar permissão de execução (primeira vez)
+# Dar permissão de execução (primeira vez, Linux/macOS)
 chmod +x sync_skills.sh
 
 # Sincronizar ./skills do diretório atual (faz backup .bak de pastas reais existentes)
@@ -229,11 +233,26 @@ chmod +x sync_skills.sh
 ./sync_skills.sh /caminho/para/agentic-forge/skills
 ```
 
-| Opção | Descrição |
+#### Windows (PowerShell)
+```powershell
+# Sincronizar .\skills do diretório atual (faz backup .bak de pastas reais existentes)
+.\sync_skills.ps1
+
+# Atualizar o repositório com git pull antes de criar os links
+.\sync_skills.ps1 -Pull
+
+# Remover pastas antigas no destino sem criar backup (.bak)
+.\sync_skills.ps1 -Force
+
+# Informar um caminho customizado para a pasta de skills
+.\sync_skills.ps1 C:\dev\agentic-forge\skills
+```
+
+| Opção (`sh` / `ps1`) | Descrição |
 |---|---|
-| `-p`, `--pull` | Executa `git pull` no repositório antes de criar os links simbólicos. |
-| `-f`, `--force` | Remove pastas antigas no destino sem criar backup (`.bak.<timestamp>`). |
-| `-h`, `--help` | Exibe a ajuda de uso do script. |
+| `-p`, `--pull` / `-Pull` | Executa `git pull` no repositório antes de criar os links. |
+| `-f`, `--force` / `-Force` | Remove pastas antigas no destino sem criar backup (`.bak.<timestamp>`). |
+| `-h`, `--help` / `-Help` | Exibe a ajuda de uso do script. |
 
 O agente identificará as habilidades automaticamente através do arquivo `SKILL.md` e as ativará sob demanda conforme a tarefa solicitada (como criação/revisão de showcases ou gestão de sessão, tarefas, decisões e handoffs).
 
