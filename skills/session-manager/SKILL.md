@@ -39,6 +39,24 @@ or repository state: inspect them.
 - **No fake capabilities:** if a platform cannot run a command or access a file,
   explain the limitation and provide the next actionable step.
 
+## Context and response economy
+
+1. **Surgical search:** Never read entire files or run global scans when the
+   user did not specify a path. Locate relevant files via name/symbol search
+   first and read only the needed line slices.
+2. **No edits without permission:** On analysis, diagnostic, or audit requests
+   (unless `--fix` or an explicit implementation is requested), do not alter
+   files or output full code blocks; point only to `[File:Line]`.
+3. **Ultra-objective responses:**
+   - Limit each topic or finding to **at most 3 lines**.
+   - Keep the final diagnostic/audit report to **at most 10 lines** total.
+   - Omit introductions, praise, obvious explanations, and generic conclusions.
+4. **Standard audit/diagnostic output format:**
+   - `[File:Line]` — Short description of bottleneck/issue + 1-sentence suggested fix.
+5. **Split large tasks:** If a request involves **more than 3 files or multiple
+   modules**, stop after mapping the affected files and ask the user for
+   confirmation before analyzing the code in depth.
+
 ## Command interface
 
 Recognize both slash commands and natural-language equivalents.
@@ -162,9 +180,9 @@ Workflow:
    rendering, startup, tool orchestration, or context/token overhead.
 5. Rank findings by impact, confidence, and effort; cite evidence.
 6. Recommend the smallest high-value intervention.
-7. Implement reversible, scoped changes autonomously when the cause is
-   demonstrated and tests can validate them. Otherwise present a plan and ask
-   only for the decision that blocks progress.
+7. On pure diagnostic requests, stop after reporting findings (`[File:Line]`,
+   `<= 10` lines total) and ask before editing. Implement reversible, scoped
+   changes only when the user requests or approves a fix.
 8. Run focused tests and compare before/after measurements where possible.
 Never invent benchmark improvements or claim optimization without measurement.
 
@@ -184,9 +202,9 @@ Check required files, stale references, contradictory facts, duplicate task
 IDs, missing task metadata, invalid links, per-file size budgets, combined
 recovery token budgets, bloated task entries, excess completed tasks, and
 SQLite/Markdown index drift. Markdown is authoritative; SQLite is a rebuildable
-index. Report findings by severity. Fix safe formatting, archiving, and index
-issues autonomously (`audit --fix` or `compact`); do not silently resolve
-conflicting project facts.
+index. Report findings using `[File:Line]` (`<= 3` lines/finding, `<= 10` lines
+total). Only apply fixes when `audit --fix` or `compact` is explicitly invoked
+(or user-approved); do not silently resolve conflicting project facts.
 
 ## Context budget and anti-bloat rules
 
@@ -217,6 +235,25 @@ Anti-bloat rules (mandatory for all writes to context files):
    oversized file or exceeded recovery budget, run `compact` (which losslessly
    archives excess closed tasks and trims old task bullets) and semantically
    distill any remaining oversized Markdown file before finishing.
+
+#### End-of-phase / Large-batch compaction
+
+Whenever a large round of tasks finishes (e.g., completing a phase with multiple
+sub-tasks such as 20.1–20.10, or closing 3+ tasks in one session), proactively
+recommend that the user run `/session-manager compact` and provide this
+ready-to-paste base prompt (listing the skill's managed `.md` files so the next
+turn does not waste tokens searching for them):
+
+```text
+/session-manager compact
+Distill and compact the managed context files if over budget:
+- PROJECT_CONTEXT.md
+- .session-manager/SESSION.md
+- .session-manager/TASKS.md
+- .session-manager/decisions/*.md (if present)
+- .session-manager/notes/*.md (if present)
+Archive excess closed tasks to .session-manager/archive/ and trim verbose bullets.
+```
 
 ## Planning-phase file mapping and surgical reads
 
@@ -298,4 +335,6 @@ After an operation, provide:
 3. **Verification** — tests/checks and outcomes.
 4. **Next step** — one concrete recommendation.
 
-Be concise for simple commands; include more detail for audits and optimization.
+Keep all responses ultra-objective (no filler, intros, praise, or generic
+conclusions). For audits and diagnostics, enforce `<= 3` lines per finding and
+`<= 10` lines total.
